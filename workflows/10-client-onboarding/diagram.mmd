@@ -1,0 +1,23 @@
+flowchart LR
+  A[Schedule<br/>Daily 9:00 AM] --> C[Sheets<br/>Read onboarding tracker]
+  B[Webhook<br/>New client signed] --> L[Sheets<br/>Log new client]
+  L --> C
+  B -.->|onboarding ping| C
+  C --> D[Skip completed,<br/>cancelled, paused,<br/>opted-out, no contact]
+  D --> E{Next unsent<br/>step?}
+  E -->|Day 0+| F[Welcome<br/>+ intake form]
+  E -->|Day 2+| G{Intake<br/>done?}
+  G -->|No| H[Intake<br/>reminder]
+  G -->|Yes| I[Schedule<br/>kickoff call]
+  E -->|Day 5+| I
+  E -->|Day 10+| J[Check-in]
+  J --> O[Owner<br/>alert]
+  F --> K[Sheets<br/>Update stage]
+  H --> K
+  I --> K
+  J --> K
+  O --> K
+  R[Webhook<br/>Client reply] --> M[Match reply<br/>to client]
+  M --> S[Owner<br/>reply alert]
+  S --> T{STOP<br/>reply?}
+  T -->|Yes| X[Sheets<br/>Mark opted_out]

@@ -1,0 +1,16 @@
+flowchart LR
+  A[Webhook<br/>Job completed] --> B[Validate<br/>contact]
+  B --> C{Valid<br/>contact?}
+  C -->|no| S[Sheets<br/>Log skip]
+  C -->|yes| D[Sheets<br/>Read log]
+  D --> E{Sent in<br/>last 30 days?}
+  E -->|yes| S
+  E -->|no| F[Wait<br/>2 hours]
+  F --> G[Respect<br/>quiet hours]
+  G --> H{Phone?}
+  H -->|yes| I[SMS + review link<br/>+ private reply]
+  H -->|no| J[Email + review link<br/>+ private reply]
+  I --> K[Sheets<br/>Log send]
+  J --> K
+  L[Webhook<br/>Customer reply] --> M[Owner<br/>alert]
+  M --> N[Sheets<br/>Log reply]

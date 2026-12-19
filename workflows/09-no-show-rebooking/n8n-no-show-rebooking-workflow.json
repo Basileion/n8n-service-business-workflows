@@ -1,0 +1,789 @@
+{
+  "name": "No-Show Follow-up and Rebooking — Same Day, Day 2, Day 5",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 11,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "schedule",
+      "name": "Schedule — Daily 11:00 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        160,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "no-show",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "webhook-noshow",
+      "name": "Webhook — Appointment Marked No-Show",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        160,
+        420
+      ],
+      "webhookId": "demo-no-show"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json || {};\nconst body = raw.body && typeof raw.body === 'object' && !Array.isArray(raw.body) ? raw.body : raw;\nconst appt = body.appointment && typeof body.appointment === 'object' ? body.appointment : body;\nconst appointmentId = String(appt.appointment_id || appt.appointmentId || appt.event_id || appt.id || '').trim();\nconst name = String(appt.customer_name || appt.name || '').trim();\nconst email = String(appt.email || appt.customer_email || '').trim();\nconst phone = String(appt.phone || appt.customer_phone || '').trim();\nconst isNoShowEvent = Boolean(appointmentId || name || email || phone || appt.no_show_at || appt.appointment_at);\n\nif (!isNoShowEvent) {\n  return [{ json: { isNoShowEvent: false, runFollowUp: true } }];\n}\n\nconst tz = 'America/New_York';\nconst today = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());\nreturn [{\n  json: {\n    isNoShowEvent: true,\n    runFollowUp: false,\n    appointment_id: appointmentId || ('A-' + Date.now()),\n    customer_name: name,\n    email,\n    phone,\n    service: String(appt.service || appt.appointment_type || '').trim(),\n    appointment_at: String(appt.appointment_at || appt.start || '').trim(),\n    no_show_at: String(appt.no_show_at || today).trim(),\n    status: 'no_show',\n    rebook_link: String(appt.rebook_link || appt.booking_link || 'https://YOURDOMAIN.com/book').trim(),\n    followup_stage: '',\n    last_followed_up_at: '',\n    opted_out: String(appt.opted_out || '').trim(),\n    business_name: String(appt.business_name || appt.business || '').trim(),\n    owner_email: String(appt.owner_email || 'owner@YOURDOMAIN.com').trim()\n  }\n}];\n"
+      },
+      "id": "normalize",
+      "name": "Normalize No-Show Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "no-show-record",
+              "leftValue": "={{$json.isNoShowEvent}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-noshow",
+      "name": "IF No-Show Record?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_NOSHOW_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "NoShows"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "appointment_id": "={{$json.appointment_id}}",
+            "customer_name": "={{$json.customer_name}}",
+            "email": "={{$json.email}}",
+            "phone": "={{$json.phone}}",
+            "service": "={{$json.service}}",
+            "appointment_at": "={{$json.appointment_at}}",
+            "no_show_at": "={{$json.no_show_at}}",
+            "status": "={{$json.status}}",
+            "rebook_link": "={{$json.rebook_link}}",
+            "followup_stage": "={{$json.followup_stage}}",
+            "last_followed_up_at": "={{$json.last_followed_up_at}}",
+            "opted_out": "={{$json.opted_out}}",
+            "business_name": "={{$json.business_name}}",
+            "owner_email": "={{$json.owner_email}}"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-log",
+      "name": "Sheets — Log No-Show",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        940,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_NOSHOW_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "NoShows"
+        },
+        "options": {}
+      },
+      "id": "sheets-read",
+      "name": "Sheets — Read No-Show Tracker",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        940,
+        200
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const tz = 'America/New_York';\n\n// Days after no_show_at before each stage may go out. Stages go out in order, one per run.\nconst STAGE_DAYS = { 1: 0, 2: 2, 3: 5 };\nconst STOP_STATUSES = new Set(['rebooked', 'booked', 'completed', 'cancelled', 'canceled', 'closed', 'paused']);\nconst DEFAULT_REBOOK_LINK = 'https://YOURDOMAIN.com/book';\n\nfunction ymdInTz(date, timeZone) {\n  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);\n}\nfunction toYmd(value) {\n  if (value === undefined || value === null || value === '') return null;\n  const s = String(value).trim();\n  const m = s.match(/^(\\d{4}-\\d{2}-\\d{2})$/);\n  if (m) return m[1];\n  const d = new Date(s);\n  if (Number.isNaN(d.getTime())) {\n    const m2 = s.match(/^(\\d{4}-\\d{2}-\\d{2})/);\n    return m2 ? m2[1] : null;\n  }\n  return ymdInTz(d, tz);\n}\nfunction dayNumber(ymd) {\n  const [y, m, d] = ymd.split('-').map(Number);\n  return Math.round(Date.UTC(y, m - 1, d) / 86400000);\n}\nfunction stageOf(value) {\n  const s = String(value ?? '').trim().toLowerCase();\n  if (!s) return 0;\n  const n = Number(s.replace(/^stage[-_\\s]?/, ''));\n  return Number.isFinite(n) ? n : 0;\n}\nfunction isOptedOut(value) {\n  const s = String(value ?? '').trim().toLowerCase();\n  return ['yes', 'y', 'true', '1', 'opted_out', 'opted out', 'stop', 'unsubscribed', 'x'].includes(s);\n}\nfunction formatWhen(value) {\n  const s = String(value ?? '').trim();\n  if (!s) return '';\n  const d = new Date(s);\n  if (Number.isNaN(d.getTime()) || !/\\d{1,2}:\\d{2}/.test(s)) return toYmd(s) || s;\n  return new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(d);\n}\n\nconst today = ymdInTz(new Date(), tz);\nconst todayNum = dayNumber(today);\nconst out = [];\n\nfor (const item of $input.all()) {\n  const row = item.json || {};\n  const appointmentId = String(row.appointment_id || row.appointmentId || row.event_id || '').trim();\n  if (!appointmentId) continue;\n\n  const status = String(row.status || '').trim().toLowerCase().replace(/[\\s-]+/g, '_');\n  if (status !== 'no_show') continue;\n  if (STOP_STATUSES.has(status)) continue;\n  if (isOptedOut(row.opted_out ?? row.optedOut)) continue;\n\n  const email = String(row.email || row.customer_email || '').trim();\n  const phone = String(row.phone || row.customer_phone || '').trim();\n  const emailOk = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email);\n  const phoneOk = phone.replace(/\\D/g, '').length >= 10;\n  if (!emailOk && !phoneOk) continue;\n\n  const noShow = toYmd(row.no_show_at || row.appointment_at);\n  if (!noShow) continue;\n  const daysSinceNoShow = todayNum - dayNumber(noShow);\n  const stage = stageOf(row.followup_stage);\n\n  let nextStage = 0;\n  if (stage < 1 && daysSinceNoShow >= STAGE_DAYS[1]) nextStage = 1;\n  else if (stage === 1 && daysSinceNoShow >= STAGE_DAYS[2]) nextStage = 2;\n  else if (stage === 2 && daysSinceNoShow >= STAGE_DAYS[3]) nextStage = 3;\n  if (!nextStage) continue;\n\n  const name = String(row.customer_name || row.name || '').trim();\n  out.push({\n    json: {\n      appointmentId,\n      name: name || 'there',\n      firstName: (name || 'there').split(/\\s+/)[0],\n      email: emailOk ? email : '',\n      phone: phoneOk ? phone : '',\n      hasEmail: emailOk,\n      hasPhone: phoneOk,\n      service: String(row.service || 'your appointment').trim() || 'your appointment',\n      appointmentWhen: formatWhen(row.appointment_at),\n      noShowAt: noShow,\n      daysSinceNoShow,\n      previousStage: stage,\n      nextStage,\n      isFinalStage: nextStage === 3,\n      rebookLink: String(row.rebook_link || row.booking_link || DEFAULT_REBOOK_LINK).trim(),\n      business: String(row.business_name || row.business || 'our team').trim() || 'our team',\n      ownerEmail: String(row.owner_email || 'owner@YOURDOMAIN.com').trim(),\n      today\n    }\n  });\n}\n\nreturn out;\n"
+      },
+      "id": "classify",
+      "name": "Classify No-Show Follow-ups",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "has-email",
+              "leftValue": "={{$json.hasEmail}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-email",
+      "name": "IF Has Email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1460,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "has-phone",
+              "leftValue": "={{$json.hasPhone}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-phone",
+      "name": "IF Has Phone?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1460,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "final-stage",
+              "leftValue": "={{$json.isFinalStage}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-final",
+      "name": "IF Final Stage?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1460,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.email}}",
+        "subject": "={{$json.nextStage === 1 ? 'We missed you at ' + $json.service : ($json.nextStage === 2 ? 'Want to pick a new time for ' + $json.service + '?' : 'Rebooking ' + $json.service)}}",
+        "html": "=<p>Hi {{$json.firstName}},</p><p>{{$json.nextStage === 1 ? 'We missed you at ' + $json.service + ($json.appointmentWhen ? ' on ' + $json.appointmentWhen : '') + '. No problem at all. If you would like a new time, you can rebook here: ' : ($json.nextStage === 2 ? 'Just checking in about ' + $json.service + '. If you still want to come in, you can pick a new time here: ' : 'This is a final friendly note about ' + $json.service + '. If you would like to rebook, the link is here: ')}}<a href=\"{{$json.rebookLink}}\">{{$json.rebookLink}}</a></p><p>If the time no longer works or you have questions, just reply to this email.</p><p>{{$json.business}}</p><p style=\"font-size:12px;color:#555\">To stop these follow-ups, reply with UNSUBSCRIBE.</p>",
+        "options": {}
+      },
+      "id": "email-followup",
+      "name": "Email — Rebooking Follow-up",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1720,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "from": "={{$env.TWILIO_FROM || '+15551234567'}}",
+        "to": "={{$json.phone}}",
+        "message": "={{'Hi ' + $json.firstName + ', ' + ($json.nextStage === 1 ? 'we missed you at ' + $json.service + ($json.appointmentWhen ? ' on ' + $json.appointmentWhen : '') + '. No problem. Rebook here: ' : ($json.nextStage === 2 ? 'checking in about ' + $json.service + '. Pick a new time here: ' : 'a final friendly note about ' + $json.service + '. Rebook here if you would like: ')) + $json.rebookLink + ' Reply STOP to opt out.'}}"
+      },
+      "id": "sms-followup",
+      "name": "Twilio SMS — Rebooking Follow-up",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1720,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.ownerEmail}}",
+        "subject": "={{'No-show follow-up: ' + $json.appointmentId + ' reached the final stage'}}",
+        "html": "=<p>Appointment {{$json.appointmentId}} for {{$json.name}} was marked no-show {{$json.daysSinceNoShow}} days ago and has reached the final follow-up.</p><p>Service: {{$json.service}}<br/>Appointment: {{$json.appointmentWhen}}<br/>Email: {{$json.email}}<br/>Phone: {{$json.phone}}</p><p>Decide whether to call the customer or close out the no-show.</p>",
+        "options": {}
+      },
+      "id": "email-owner-final",
+      "name": "Email — Owner Final-Stage Alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1720,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_NOSHOW_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "NoShows"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "appointment_id"
+          ],
+          "value": {
+            "appointment_id": "={{$('Classify No-Show Follow-ups').item.json.appointmentId}}",
+            "followup_stage": "={{$('Classify No-Show Follow-ups').item.json.nextStage}}",
+            "last_followed_up_at": "={{$now.toISO()}}"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-update",
+      "name": "Sheets — Update Follow-up Stage",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2000,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "no-show-reply",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-reply",
+      "name": "Webhook — Customer Reply",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        160,
+        800
+      ],
+      "webhookId": "demo-no-show-reply"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json || {};\nconst body = raw.body && typeof raw.body === 'object' && !Array.isArray(raw.body) ? raw.body : raw;\nconst fromRaw = String(body.From || body.from || body.phone || body.FromNumber || '').trim();\nconst emailField = String(body.email || body.from_email || body.FromEmail || body.sender || '').trim();\nconst emailFromFrom = fromRaw.includes('@') ? fromRaw : '';\nconst phone = emailFromFrom ? '' : fromRaw;\nconst email = (emailField || emailFromFrom).toLowerCase();\nconst text = String(body.Body || body.body || body.Message || body.text || body.reply || '').trim();\nconst STOP_WORDS = new Set(['stop', 'stopall', 'unsubscribe', 'cancel', 'end', 'quit', 'optout', 'opt out', 'remove']);\nconst normalized = text.toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\\s+/g, ' ').trim();\nconst isStop = STOP_WORDS.has(normalized) || /^(stop|unsubscribe)\\b/.test(normalized) || body.unsubscribe === true;\nconst wantsRebook = !isStop && /\\b(rebook|reschedule|book|yes|new time|another time)\\b/.test(normalized);\nreturn [{\n  json: {\n    event: 'no_show_reply',\n    appointmentId: String(body.appointment_id || body.appointmentId || '').trim(),\n    name: String(body.name || body.customer_name || '').trim(),\n    phone,\n    phoneDigits: phone.replace(/\\D/g, '').slice(-10),\n    email,\n    reply: text,\n    isStop,\n    wantsRebook,\n    ownerEmail: String(body.owner_email || 'owner@YOURDOMAIN.com').trim(),\n    receivedAt: new Date().toISOString()\n  }\n}];\n"
+      },
+      "id": "parse-reply",
+      "name": "Parse Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_NOSHOW_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "NoShows"
+        },
+        "options": {}
+      },
+      "id": "sheets-read-reply",
+      "name": "Sheets — Read Tracker For Reply",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        680,
+        800
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const reply = $('Parse Reply').first().json;\nconst rows = $input.all().map(i => i.json || {});\nfunction digits(v) { return String(v || '').replace(/\\D/g, '').slice(-10); }\n\nconst candidates = [];\nfor (const row of rows) {\n  const rowId = String(row.appointment_id || '').trim();\n  const rowEmail = String(row.email || '').trim().toLowerCase();\n  const rowDigits = digits(row.phone);\n  if (reply.appointmentId && rowId && reply.appointmentId === rowId) { candidates.push(row); continue; }\n  if (reply.email && rowEmail && reply.email === rowEmail) { candidates.push(row); continue; }\n  if (reply.phoneDigits && rowDigits && reply.phoneDigits === rowDigits) { candidates.push(row); }\n}\n// Prefer the most recently marked no-show row for this customer.\ncandidates.sort((a, b) => String(b.no_show_at || '').localeCompare(String(a.no_show_at || '')));\nconst match = candidates[0] || null;\nconst matched = Boolean(match);\nreturn [{\n  json: {\n    ...reply,\n    matched,\n    matchedAppointmentId: matched ? String(match.appointment_id || '').trim() : '',\n    matchedName: matched ? String(match.customer_name || match.name || '').trim() : '',\n    matchedService: matched ? String(match.service || '').trim() : '',\n    matchedStatus: matched ? String(match.status || '').trim() : '',\n    shouldOptOut: matched && reply.isStop && Boolean(String(match.appointment_id || '').trim()),\n    ownerEmail: (matched && String(match.owner_email || '').trim()) || reply.ownerEmail\n  }\n}];\n"
+      },
+      "id": "match-reply",
+      "name": "Match Reply To Appointment",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.ownerEmail}}",
+        "subject": "={{$json.isStop ? 'Customer opted out of no-show follow-ups' : ($json.wantsRebook ? 'No-show customer wants to rebook' : 'Customer replied to a no-show follow-up')}}",
+        "html": "=<p>A customer replied to a no-show follow-up.</p><p>Appointment: {{$json.matchedAppointmentId || $json.appointmentId}}<br/>Name: {{$json.matchedName || $json.name}}<br/>Phone: {{$json.phone}}<br/>Email: {{$json.email}}<br/>Service: {{$json.matchedService}}<br/>Found on sheet: {{$json.matched ? 'yes' : 'no'}}<br/>Wants to rebook: {{$json.wantsRebook ? 'yes' : 'no'}}<br/>STOP / opt-out: {{$json.isStop ? 'yes' : 'no'}}</p><p>Reply:</p><p>{{$json.reply}}</p>{{$json.shouldOptOut ? '<p>The row was marked opted_out on the sheet.</p>' : ''}}{{$json.wantsRebook && $json.matched ? '<p>If the customer rebooks, set status to rebooked on the tracker so no more follow-ups go out.</p>' : ''}}",
+        "options": {}
+      },
+      "id": "email-owner-reply",
+      "name": "Email — Owner Reply Alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1200,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "stop",
+              "leftValue": "={{$json.shouldOptOut}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-stop",
+      "name": "IF STOP Reply And Matched?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_NOSHOW_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "NoShows"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "appointment_id"
+          ],
+          "value": {
+            "appointment_id": "={{$json.matchedAppointmentId}}",
+            "opted_out": "yes"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-optout",
+      "name": "Sheets — Mark Opted Out",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1720,
+        720
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, event: 'no_show_reply', optedOut: $('Match Reply To Appointment').first().json.shouldOptOut } }}",
+        "options": {}
+      },
+      "id": "respond-reply",
+      "name": "Respond to Reply Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1980,
+        800
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule — Daily 11:00 AM": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Read No-Show Tracker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook — Appointment Marked No-Show": {
+      "main": [
+        [
+          {
+            "node": "Normalize No-Show Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize No-Show Event": {
+      "main": [
+        [
+          {
+            "node": "IF No-Show Record?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF No-Show Record?": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Log No-Show",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sheets — Read No-Show Tracker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Log No-Show": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Read No-Show Tracker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Read No-Show Tracker": {
+      "main": [
+        [
+          {
+            "node": "Classify No-Show Follow-ups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify No-Show Follow-ups": {
+      "main": [
+        [
+          {
+            "node": "IF Has Email?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "IF Has Phone?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "IF Final Stage?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Has Email?": {
+      "main": [
+        [
+          {
+            "node": "Email — Rebooking Follow-up",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "IF Has Phone?": {
+      "main": [
+        [
+          {
+            "node": "Twilio SMS — Rebooking Follow-up",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "IF Final Stage?": {
+      "main": [
+        [
+          {
+            "node": "Email — Owner Final-Stage Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Email — Rebooking Follow-up": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Update Follow-up Stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio SMS — Rebooking Follow-up": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Update Follow-up Stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email — Owner Final-Stage Alert": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Update Follow-up Stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook — Customer Reply": {
+      "main": [
+        [
+          {
+            "node": "Parse Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Reply": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Read Tracker For Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Read Tracker For Reply": {
+      "main": [
+        [
+          {
+            "node": "Match Reply To Appointment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match Reply To Appointment": {
+      "main": [
+        [
+          {
+            "node": "Email — Owner Reply Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email — Owner Reply Alert": {
+      "main": [
+        [
+          {
+            "node": "IF STOP Reply And Matched?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF STOP Reply And Matched?": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Mark Opted Out",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Reply Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Mark Opted Out": {
+      "main": [
+        [
+          {
+            "node": "Respond to Reply Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/New_York"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "demo-portfolio-basileion"
+  },
+  "pinData": {},
+  "versionId": "1",
+  "tags": [
+    {
+      "name": "portfolio"
+    },
+    {
+      "name": "no-show-rebooking"
+    }
+  ]
+}

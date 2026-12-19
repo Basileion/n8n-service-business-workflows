@@ -1,0 +1,232 @@
+{
+  "name": "Missed-Call Text-Back + Appointment Reminder (GHL-style)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "missed-call",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-call",
+      "name": "Webhook — Missed Call / Event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 340],
+      "webhookId": "demo-missed-call"
+    },
+    {
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body || $input.first().json;\nconst event = (b.event || b.type || 'missed_call').toString().toLowerCase();\nconst phone = (b.phone || b.from || b.caller_id || '').toString().replace(/[^\\d+]/g, '');\nconst name = (b.name || b.contact_name || 'there').toString().trim();\nconst email = (b.email || '').toString().trim();\nconst appointmentAt = b.appointment_at || b.start_time || '';\nconst location = b.location || 'our office';\nconst business = b.business_name || 'our team';\nif (!phone && event !== 'appointment_reminder') {\n  throw new Error('phone required for missed_call / text_back');\n}\nreturn [{ json: { event, phone, name, email, appointmentAt, location, business, receivedAt: new Date().toISOString() } }];"
+      },
+      "id": "normalize-event",
+      "name": "Normalize Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 340]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": { "caseSensitive": false, "leftValue": "", "typeValidation": "loose" },
+                "conditions": [
+                  {
+                    "leftValue": "={{$json.event}}",
+                    "rightValue": "missed_call",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "missed_call"
+            },
+            {
+              "conditions": {
+                "options": { "caseSensitive": false, "leftValue": "", "typeValidation": "loose" },
+                "conditions": [
+                  {
+                    "leftValue": "={{$json.event}}",
+                    "rightValue": "appointment_reminder",
+                    "operator": { "type": "string", "operation": "equals" }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "appointment_reminder"
+            }
+          ]
+        },
+        "options": { "fallbackOutput": "extra" }
+      },
+      "id": "switch-event",
+      "name": "Switch Event Type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [660, 340]
+    },
+    {
+      "parameters": {
+        "from": "={{$env.TWILIO_FROM || '+15551234567'}}",
+        "to": "={{$json.phone}}",
+        "message": "=Hi {{$json.name}} — sorry we missed your call to {{$json.business}}. Reply YES to book a time, or text what you need and we'll get right back."
+      },
+      "id": "sms-missed",
+      "name": "Twilio SMS — Missed Call",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [900, 200]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4o-mini"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "Write a short friendly SMS appointment reminder under 320 chars. Include name, time, location, and 'Reply C to cancel / R to reschedule'. Return plain text only."
+            },
+            {
+              "content": "=Name: {{$json.name}}\nBusiness: {{$json.business}}\nWhen: {{$json.appointmentAt}}\nLocation: {{$json.location}}"
+            }
+          ]
+        },
+        "options": { "temperature": 0.4 }
+      },
+      "id": "ai-reminder",
+      "name": "AI Compose Reminder",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [900, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "const base = $('Normalize Event').first().json;\nlet text = $input.first().json.message?.content || $input.first().json.text || '';\nif (typeof text === 'object') text = text.content || JSON.stringify(text);\ntext = (text || '').toString().trim().slice(0, 320);\nif (!text) {\n  text = `Hi ${base.name}, reminder: ${base.business} on ${base.appointmentAt} at ${base.location}. Reply C to cancel / R to reschedule.`;\n}\nreturn [{ json: { ...base, smsBody: text } }];"
+      },
+      "id": "prep-reminder",
+      "name": "Prep Reminder SMS",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1120, 400]
+    },
+    {
+      "parameters": {
+        "from": "={{$env.TWILIO_FROM || '+15551234567'}}",
+        "to": "={{$json.phone}}",
+        "message": "={{$json.smsBody}}"
+      },
+      "id": "sms-reminder",
+      "name": "Twilio SMS — Reminder",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [1340, 400]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_CRM_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Outreach"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "phone": "={{$json.phone}}",
+            "name": "={{$json.name}}",
+            "event": "={{$json.event}}",
+            "appointment_at": "={{$json.appointmentAt}}",
+            "sms_preview": "={{$json.smsBody || $json.message || 'missed_call_template'}}",
+            "sent_at": "={{$now.toISO()}}"
+          }
+        },
+        "options": {}
+      },
+      "id": "crm-log",
+      "name": "Sheets — CRM Log",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1560, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, event: $('Normalize Event').item.json.event, phone: $('Normalize Event').item.json.phone }) }}",
+        "options": {}
+      },
+      "id": "respond-ok",
+      "name": "Respond OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1780, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Fallback path for unknown event types — log only\nconst e = $input.first().json;\nreturn [{ json: { ...e, smsBody: '', note: 'unhandled_event' } }];"
+      },
+      "id": "fallback",
+      "name": "Unhandled Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 560]
+    }
+  ],
+  "connections": {
+    "Webhook — Missed Call / Event": {
+      "main": [[{ "node": "Normalize Event", "type": "main", "index": 0 }]]
+    },
+    "Normalize Event": {
+      "main": [[{ "node": "Switch Event Type", "type": "main", "index": 0 }]]
+    },
+    "Switch Event Type": {
+      "main": [
+        [{ "node": "Twilio SMS — Missed Call", "type": "main", "index": 0 }],
+        [{ "node": "AI Compose Reminder", "type": "main", "index": 0 }],
+        [{ "node": "Unhandled Event", "type": "main", "index": 0 }]
+      ]
+    },
+    "Twilio SMS — Missed Call": {
+      "main": [[{ "node": "Sheets — CRM Log", "type": "main", "index": 0 }]]
+    },
+    "AI Compose Reminder": {
+      "main": [[{ "node": "Prep Reminder SMS", "type": "main", "index": 0 }]]
+    },
+    "Prep Reminder SMS": {
+      "main": [[{ "node": "Twilio SMS — Reminder", "type": "main", "index": 0 }]]
+    },
+    "Twilio SMS — Reminder": {
+      "main": [[{ "node": "Sheets — CRM Log", "type": "main", "index": 0 }]]
+    },
+    "Unhandled Event": {
+      "main": [[{ "node": "Sheets — CRM Log", "type": "main", "index": 0 }]]
+    },
+    "Sheets — CRM Log": {
+      "main": [[{ "node": "Respond OK", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "demo-portfolio-basileion"
+  },
+  "pinData": {},
+  "versionId": "1",
+  "tags": [
+    { "name": "portfolio" },
+    { "name": "ghl-style" },
+    { "name": "sms" }
+  ]
+}

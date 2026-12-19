@@ -1,0 +1,15 @@
+flowchart LR
+  A[Schedule<br/>Daily 9:30 AM] --> C[Sheets<br/>Read quotes]
+  B[Webhook<br/>New quote sent] --> L[Sheets<br/>Log new quote]
+  B -.->|follow-up ping| C
+  C --> D[Skip accepted,<br/>declined, expired,<br/>paused]
+  D --> E{Next unsent<br/>stage?}
+  E -->|Day 2+| F[Gentle<br/>check-in]
+  E -->|Day 5+| G[Helpful<br/>follow-up]
+  E -->|Day 10+| H[Final close-<br/>the-loop]
+  H --> O[Owner<br/>alert]
+  F --> I[Sheets<br/>Update stage]
+  G --> I
+  H --> I
+  O --> I
+  R[Webhook<br/>Prospect reply] --> S[Owner<br/>reply alert]

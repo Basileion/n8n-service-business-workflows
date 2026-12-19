@@ -1,0 +1,19 @@
+flowchart LR
+  A[Schedule<br/>Daily 11:00 AM] --> C[Sheets<br/>Read no-show tracker]
+  B[Webhook<br/>Marked no-show] --> L[Sheets<br/>Log no-show]
+  L --> C
+  B -.->|follow-up ping| C
+  C --> D[Only status no_show;<br/>skip opted-out and<br/>no email or phone]
+  D --> E{Next unsent<br/>stage?}
+  E -->|Same day+| F[We missed you<br/>+ rebook link]
+  E -->|Day 2+| G[Check-in<br/>+ rebook link]
+  E -->|Day 5+| H[Final friendly<br/>note]
+  H --> O[Owner<br/>alert]
+  F --> I[Sheets<br/>Update stage]
+  G --> I
+  H --> I
+  O --> I
+  R[Webhook<br/>Customer reply] --> M[Match reply<br/>to appointment]
+  M --> S[Owner<br/>reply alert]
+  S --> T{STOP<br/>reply?}
+  T -->|Yes| X[Sheets<br/>Mark opted_out]

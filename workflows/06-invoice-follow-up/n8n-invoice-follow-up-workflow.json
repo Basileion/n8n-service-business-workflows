@@ -1,0 +1,484 @@
+{
+  "name": "Overdue Invoice Payment Follow-up — 3, 7, and 14 Day Reminders",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 9,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "schedule",
+      "name": "Schedule — Daily 9:00 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        160,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "invoice-follow-up",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "webhook",
+      "name": "Webhook — Accounting Export",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        160,
+        460
+      ],
+      "webhookId": "demo-invoice-follow-up"
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = [];\nfor (const item of $input.all()) {\n  const raw = item.json || {};\n  const body = raw.body && typeof raw.body === 'object' ? raw.body : raw;\n  if (Array.isArray(body)) rows.push(...body);\n  else if (Array.isArray(body.invoices)) rows.push(...body.invoices);\n  else if (Array.isArray(raw.invoices)) rows.push(...raw.invoices);\n  else if (body.invoice_id || body.invoiceId || body.invoice_number || body.invoiceNumber) rows.push(body);\n}\nif (!rows.length) return [{ json: { hasExportRows: false, readSheet: true } }];\nreturn rows.map(r => ({ json: { ...r, hasExportRows: true, readSheet: false, source: 'webhook' } }));\n"
+      },
+      "id": "normalize-export",
+      "name": "Normalize Export",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        400,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "export-rows",
+              "leftValue": "={{$json.hasExportRows}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-export-rows",
+      "name": "IF Export Has Invoice Rows?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        640,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_INVOICE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Invoices"
+        },
+        "options": {}
+      },
+      "id": "sheets-read",
+      "name": "Sheets — Read Invoice Tracker",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        880,
+        240
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const tz = 'America/New_York';\n\nfunction ymdInTz(date, timeZone) {\n  return new Intl.DateTimeFormat('en-CA', {\n    timeZone,\n    year: 'numeric',\n    month: '2-digit',\n    day: '2-digit'\n  }).format(date);\n}\n\nfunction dueYmd(value) {\n  if (value === undefined || value === null || value === '') return null;\n  const s = String(value).trim();\n  const m = s.match(/^(\\d{4}-\\d{2}-\\d{2})/);\n  if (m) return m[1];\n  const d = new Date(s);\n  if (Number.isNaN(d.getTime())) return null;\n  return ymdInTz(d, tz);\n}\n\nfunction dayNumber(ymd) {\n  const [y, m, d] = ymd.split('-').map(Number);\n  return Math.round(Date.UTC(y, m - 1, d) / 86400000);\n}\n\nfunction stageOf(value) {\n  const s = String(value ?? '').trim().toLowerCase();\n  if (!s) return 0;\n  const n = Number(s.replace(/^stage[-_\\s]?/, ''));\n  return Number.isFinite(n) ? n : 0;\n}\n\nconst today = ymdInTz(new Date(), tz);\nconst todayNum = dayNumber(today);\nconst out = [];\n\nfor (const item of $input.all()) {\n  const row = item.json || {};\n  const invoiceId = String(row.invoice_id || row.invoiceId || row.invoice_number || row.invoiceNumber || '').trim();\n  if (!invoiceId) continue;\n\n  const status = String(row.status || '').trim().toLowerCase();\n  if (status === 'paid' || status === 'disputed') continue;\n\n  const due = dueYmd(row.due_date || row.dueDate || row.due);\n  if (!due) continue;\n  const daysOverdue = todayNum - dayNumber(due);\n  if (daysOverdue < 3) continue;\n\n  const stage = stageOf(row.reminder_stage ?? row.reminderStage ?? row.stage);\n  let nextStage = 0;\n  if (daysOverdue >= 14 && stage < 3) nextStage = 3;\n  else if (daysOverdue >= 7 && daysOverdue < 14 && stage < 2) nextStage = 2;\n  else if (daysOverdue >= 3 && daysOverdue < 7 && stage < 1) nextStage = 1;\n  if (!nextStage) continue;\n\n  const email = String(row.email || row.customer_email || '').trim();\n  const phone = String(row.phone || row.customer_phone || '').trim();\n  const emailOk = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email);\n  const phoneOk = phone.replace(/\\D/g, '').length >= 10;\n  if (!emailOk && !phoneOk) continue;\n\n  out.push({\n    json: {\n      invoiceId,\n      name: String(row.customer_name || row.name || 'there').trim() || 'there',\n      email: emailOk ? email : '',\n      phone: phoneOk ? phone : '',\n      hasEmail: emailOk,\n      hasPhone: phoneOk,\n      amount: String(row.amount ?? row.amount_due ?? '').trim(),\n      dueDate: due,\n      status: status || 'unpaid',\n      paymentLink: String(row.payment_link || row.paymentLink || row.pay_url || ('https://YOURDOMAIN.com/pay/' + invoiceId)).trim(),\n      business: String(row.business_name || row.business || 'our team').trim(),\n      ownerEmail: String(row.owner_email || row.ownerEmail || 'owner@YOURDOMAIN.com').trim(),\n      daysOverdue,\n      previousStage: stage,\n      nextStage,\n      isFinalStage: nextStage === 3,\n      today\n    }\n  });\n}\n\nreturn out;\n"
+      },
+      "id": "classify",
+      "name": "Classify Overdue Invoices",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1140,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "has-email",
+              "leftValue": "={{$json.hasEmail}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-email",
+      "name": "IF Has Email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1400,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "has-phone",
+              "leftValue": "={{$json.hasPhone}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-phone",
+      "name": "IF Has Phone?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1400,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "final-stage",
+              "leftValue": "={{$json.isFinalStage}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-final",
+      "name": "IF Final Stage?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1400,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.email}}",
+        "subject": "={{$json.nextStage === 1 ? ('Reminder: invoice ' + $json.invoiceId + ' is overdue') : ($json.nextStage === 2 ? ('Follow-up: invoice ' + $json.invoiceId + ' is still unpaid') : ('Final notice: invoice ' + $json.invoiceId))}}",
+        "html": "=<p>Hi {{$json.name}},</p><p>{{$json.nextStage === 1 ? 'This is a gentle reminder that invoice ' + $json.invoiceId + ' is now ' + $json.daysOverdue + ' days overdue.' : ($json.nextStage === 2 ? 'This is a polite follow-up that invoice ' + $json.invoiceId + ' is still unpaid, ' + $json.daysOverdue + ' days after the due date.' : 'This is a final polite notice that invoice ' + $json.invoiceId + ' remains unpaid, ' + $json.daysOverdue + ' days after the due date.')}}</p><p>Invoice: {{$json.invoiceId}}<br/>Amount: {{$json.amount}}<br/>Due date: {{$json.dueDate}}</p><p>You can pay here: <a href=\"{{$json.paymentLink}}\">{{$json.paymentLink}}</a></p><p>If you have already paid, or if you have a question about this invoice, reply to this email and {{$json.business}} will follow up.</p>",
+        "options": {}
+      },
+      "id": "email-stage",
+      "name": "Email — Customer Reminder",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1660,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "from": "={{$env.TWILIO_FROM || '+15551234567'}}",
+        "to": "={{$json.phone}}",
+        "message": "={{'Hi ' + $json.name + ', ' + ($json.nextStage === 1 ? 'a gentle reminder' : ($json.nextStage === 2 ? 'a polite follow-up' : 'a final polite notice')) + ': invoice ' + $json.invoiceId + ' for ' + $json.amount + ' is ' + $json.daysOverdue + ' days overdue. Pay: ' + $json.paymentLink + '. If you already paid, reply and we will check. Reply STOP to opt out.'}}"
+      },
+      "id": "sms-stage",
+      "name": "Twilio SMS — Customer Reminder",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1660,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.ownerEmail}}",
+        "subject": "={{'Call customer: invoice ' + $json.invoiceId + ' is 14+ days overdue'}}",
+        "html": "=<p>Invoice {{$json.invoiceId}} for {{$json.name}} is {{$json.daysOverdue}} days overdue.</p><p>Amount: {{$json.amount}}<br/>Due date: {{$json.dueDate}}<br/>Email: {{$json.email}}<br/>Phone: {{$json.phone}}</p><p>The customer was sent the final polite notice. Please call personally if you want to follow up.</p>",
+        "options": {}
+      },
+      "id": "owner-alert",
+      "name": "Email — Owner Alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1660,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_INVOICE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Invoices"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "invoice_id"
+          ],
+          "value": {
+            "invoice_id": "={{$('Classify Overdue Invoices').item.json.invoiceId}}",
+            "reminder_stage": "={{$('Classify Overdue Invoices').item.json.nextStage}}",
+            "last_reminded_at": "={{$now.toISO()}}"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-update",
+      "name": "Sheets — Update Reminder Stage",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1940,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule — Daily 9:00 AM": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Read Invoice Tracker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook — Accounting Export": {
+      "main": [
+        [
+          {
+            "node": "Normalize Export",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Export": {
+      "main": [
+        [
+          {
+            "node": "IF Export Has Invoice Rows?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Export Has Invoice Rows?": {
+      "main": [
+        [
+          {
+            "node": "Classify Overdue Invoices",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sheets — Read Invoice Tracker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Read Invoice Tracker": {
+      "main": [
+        [
+          {
+            "node": "Classify Overdue Invoices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Overdue Invoices": {
+      "main": [
+        [
+          {
+            "node": "IF Has Email?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "IF Has Phone?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "IF Final Stage?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Has Email?": {
+      "main": [
+        [
+          {
+            "node": "Email — Customer Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "IF Has Phone?": {
+      "main": [
+        [
+          {
+            "node": "Twilio SMS — Customer Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "IF Final Stage?": {
+      "main": [
+        [
+          {
+            "node": "Email — Owner Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Email — Customer Reminder": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Update Reminder Stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio SMS — Customer Reminder": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Update Reminder Stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email — Owner Alert": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Update Reminder Stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/New_York"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "demo-portfolio-basileion"
+  },
+  "pinData": {},
+  "versionId": "1",
+  "tags": [
+    {
+      "name": "portfolio"
+    },
+    {
+      "name": "invoice-follow-up"
+    }
+  ]
+}

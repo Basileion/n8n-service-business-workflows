@@ -1,0 +1,11 @@
+flowchart LR
+  A[Schedule<br/>Daily 9:00 AM] --> C[Sheets<br/>Read invoices]
+  B[Webhook<br/>Accounting export] --> C
+  C --> D[Filter unpaid<br/>not disputed]
+  D --> E{Days<br/>overdue?}
+  E -->|3 days| F[Gentle<br/>reminder]
+  E -->|7 days| G[Second<br/>follow-up]
+  E -->|14+ days| H[Final notice<br/>+ owner alert]
+  F --> I[Sheets<br/>Update stage]
+  G --> I
+  H --> I

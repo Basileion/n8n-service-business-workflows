@@ -1,0 +1,9 @@
+flowchart LR
+  A[Gmail Trigger<br/>Unread] --> B[Extract<br/>Fields]
+  B --> C[AI Triage<br/>+ Draft]
+  C --> D[Parse<br/>JSON]
+  D --> E[Sheets<br/>Log]
+  E --> F{Spam?}
+  F -->|No| G[Gmail<br/>Create Draft]
+  F -->|Yes| H[Gmail<br/>Label Spam]
+  G --> I[Slack<br/>Alert]

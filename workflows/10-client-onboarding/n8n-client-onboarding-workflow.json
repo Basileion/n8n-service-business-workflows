@@ -1,0 +1,790 @@
+{
+  "name": "New Client Onboarding Sequence — Welcome, Intake Reminder, Kickoff, Check-in",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 9,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "schedule",
+      "name": "Schedule — Daily 9:00 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        160,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "client-signed",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "webhook-signed",
+      "name": "Webhook — New Client Signed",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        160,
+        420
+      ],
+      "webhookId": "demo-client-signed"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json || {};\nconst body = raw.body && typeof raw.body === 'object' && !Array.isArray(raw.body) ? raw.body : raw;\nconst c = body.client && typeof body.client === 'object' ? body.client : body;\nconst clientId = String(c.client_id || c.clientId || c.customer_id || c.id || '').trim();\nconst name = String(c.client_name || c.customer_name || c.name || '').trim();\nconst email = String(c.email || c.client_email || '').trim();\nconst phone = String(c.phone || c.client_phone || '').trim();\nconst isNewClient = Boolean(clientId || name || email || phone || c.signed_at);\n\nif (!isNewClient) {\n  return [{ json: { isNewClient: false, runOnboarding: true } }];\n}\n\nconst tz = 'America/New_York';\nconst today = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());\nreturn [{\n  json: {\n    isNewClient: true,\n    runOnboarding: false,\n    client_id: clientId || ('C-' + Date.now()),\n    client_name: name,\n    email,\n    phone,\n    service: String(c.service || c.package || c.plan || '').trim(),\n    signed_at: String(c.signed_at || c.start_date || today).trim(),\n    status: 'onboarding',\n    intake_status: String(c.intake_status || 'pending').trim() || 'pending',\n    intake_link: String(c.intake_link || c.form_link || 'https://YOURDOMAIN.com/intake').trim(),\n    scheduling_link: String(c.scheduling_link || c.booking_link || 'https://YOURDOMAIN.com/schedule').trim(),\n    onboarding_stage: '',\n    last_sent_at: '',\n    opted_out: String(c.opted_out || '').trim(),\n    business_name: String(c.business_name || c.business || '').trim(),\n    owner_email: String(c.owner_email || 'owner@YOURDOMAIN.com').trim()\n  }\n}];\n"
+      },
+      "id": "normalize",
+      "name": "Normalize New Client",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "new-client",
+              "leftValue": "={{$json.isNewClient}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-new",
+      "name": "IF New Client Record?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_ONBOARDING_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Onboarding"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "client_id": "={{$json.client_id}}",
+            "client_name": "={{$json.client_name}}",
+            "email": "={{$json.email}}",
+            "phone": "={{$json.phone}}",
+            "service": "={{$json.service}}",
+            "signed_at": "={{$json.signed_at}}",
+            "status": "={{$json.status}}",
+            "intake_status": "={{$json.intake_status}}",
+            "intake_link": "={{$json.intake_link}}",
+            "scheduling_link": "={{$json.scheduling_link}}",
+            "onboarding_stage": "={{$json.onboarding_stage}}",
+            "last_sent_at": "={{$json.last_sent_at}}",
+            "opted_out": "={{$json.opted_out}}",
+            "business_name": "={{$json.business_name}}",
+            "owner_email": "={{$json.owner_email}}"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-log",
+      "name": "Sheets — Log New Client",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        940,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_ONBOARDING_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Onboarding"
+        },
+        "options": {}
+      },
+      "id": "sheets-read",
+      "name": "Sheets — Read Onboarding Tracker",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        940,
+        200
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const tz = 'America/New_York';\n\n// Days after signed_at before each stage may go out. Stages go out in order, one per run.\nconst STAGE_DAYS = { 1: 0, 2: 2, 3: 5, 4: 10 };\nconst DONE_INTAKE = new Set(['complete', 'completed', 'done', 'received', 'submitted', 'yes', 'true']);\nconst DONE_STATUS = new Set(['complete', 'completed', 'onboarded', 'cancelled', 'canceled', 'paused', 'closed']);\nconst DEFAULT_INTAKE_LINK = 'https://YOURDOMAIN.com/intake';\nconst DEFAULT_SCHEDULING_LINK = 'https://YOURDOMAIN.com/schedule';\n\nfunction ymdInTz(date, timeZone) {\n  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);\n}\nfunction toYmd(value) {\n  if (value === undefined || value === null || value === '') return null;\n  const s = String(value).trim();\n  const m = s.match(/^(\\d{4}-\\d{2}-\\d{2})$/);\n  if (m) return m[1];\n  const d = new Date(s);\n  if (Number.isNaN(d.getTime())) {\n    const m2 = s.match(/^(\\d{4}-\\d{2}-\\d{2})/);\n    return m2 ? m2[1] : null;\n  }\n  return ymdInTz(d, tz);\n}\nfunction dayNumber(ymd) {\n  const [y, m, d] = ymd.split('-').map(Number);\n  return Math.round(Date.UTC(y, m - 1, d) / 86400000);\n}\nfunction stageOf(value) {\n  const s = String(value ?? '').trim().toLowerCase();\n  if (!s) return 0;\n  const n = Number(s.replace(/^stage[-_\\s]?/, ''));\n  return Number.isFinite(n) ? n : 0;\n}\nfunction isOptedOut(value) {\n  const s = String(value ?? '').trim().toLowerCase();\n  return ['yes', 'y', 'true', '1', 'opted_out', 'opted out', 'stop', 'unsubscribed', 'x'].includes(s);\n}\nconst norm = (v) => String(v ?? '').trim().toLowerCase().replace(/[\\s-]+/g, '_');\n\nconst today = ymdInTz(new Date(), tz);\nconst todayNum = dayNumber(today);\nconst out = [];\n\nfor (const item of $input.all()) {\n  const row = item.json || {};\n  const clientId = String(row.client_id || row.clientId || row.customer_id || '').trim();\n  if (!clientId) continue;\n\n  const status = norm(row.status);\n  if (status && status !== 'onboarding' && status !== 'active' && status !== 'new') continue;\n  if (DONE_STATUS.has(status)) continue;\n  if (isOptedOut(row.opted_out ?? row.optedOut)) continue;\n\n  const email = String(row.email || row.client_email || '').trim();\n  const phone = String(row.phone || row.client_phone || '').trim();\n  const emailOk = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email);\n  const phoneOk = phone.replace(/\\D/g, '').length >= 10;\n  if (!emailOk && !phoneOk) continue;\n\n  const signed = toYmd(row.signed_at || row.start_date);\n  if (!signed) continue;\n  const daysSinceSigned = todayNum - dayNumber(signed);\n  if (daysSinceSigned < 0) continue;\n  const stage = stageOf(row.onboarding_stage);\n  const intakeDone = DONE_INTAKE.has(norm(row.intake_status));\n\n  let nextStage = 0;\n  if (stage < 1 && daysSinceSigned >= STAGE_DAYS[1]) nextStage = 1;            // welcome + intake form\n  else if (stage === 1 && daysSinceSigned >= STAGE_DAYS[2]) nextStage = intakeDone ? 3 : 2; // intake reminder, or skip to scheduling if intake is done\n  else if (stage === 2 && daysSinceSigned >= STAGE_DAYS[3]) nextStage = 3;     // schedule kickoff\n  else if (stage === 3 && daysSinceSigned >= STAGE_DAYS[4]) nextStage = 4;     // check-in + owner alert\n  if (!nextStage) continue;\n\n  const name = String(row.client_name || row.customer_name || row.name || '').trim();\n  out.push({\n    json: {\n      clientId,\n      name: name || 'there',\n      firstName: (name || 'there').split(/\\s+/)[0],\n      email: emailOk ? email : '',\n      phone: phoneOk ? phone : '',\n      hasEmail: emailOk,\n      hasPhone: phoneOk,\n      service: String(row.service || row.package || 'your project').trim() || 'your project',\n      signedAt: signed,\n      daysSinceSigned,\n      intakeDone,\n      previousStage: stage,\n      nextStage,\n      isFinalStage: nextStage === 4,\n      intakeLink: String(row.intake_link || DEFAULT_INTAKE_LINK).trim(),\n      schedulingLink: String(row.scheduling_link || DEFAULT_SCHEDULING_LINK).trim(),\n      business: String(row.business_name || row.business || 'our team').trim() || 'our team',\n      ownerEmail: String(row.owner_email || 'owner@YOURDOMAIN.com').trim(),\n      today\n    }\n  });\n}\n\nreturn out;\n"
+      },
+      "id": "classify",
+      "name": "Classify Onboarding Steps",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "has-email",
+              "leftValue": "={{$json.hasEmail}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-email",
+      "name": "IF Has Email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1460,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "has-phone",
+              "leftValue": "={{$json.hasPhone}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-phone",
+      "name": "IF Has Phone?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1460,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "final-stage",
+              "leftValue": "={{$json.isFinalStage}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-final",
+      "name": "IF Final Stage?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1460,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.email}}",
+        "subject": "={{$json.nextStage === 1 ? 'Welcome to ' + $json.business + ': your intake form' : ($json.nextStage === 2 ? 'Reminder: your intake form for ' + $json.service : ($json.nextStage === 3 ? 'Schedule your kickoff call' : 'Checking in on ' + $json.service))}}",
+        "html": "=<p>Hi {{$json.firstName}},</p><p>{{$json.nextStage === 1 ? 'Welcome, and thank you for choosing ' + $json.business + ' for ' + $json.service + '. To get started, please fill out this short intake form: <a href=\"' + $json.intakeLink + '\">' + $json.intakeLink + '</a>' : ($json.nextStage === 2 ? 'A friendly reminder to complete your intake form for ' + $json.service + ' when you have a moment: <a href=\"' + $json.intakeLink + '\">' + $json.intakeLink + '</a>' : ($json.nextStage === 3 ? 'The next step for ' + $json.service + ' is a kickoff call. You can pick a time that works for you here: <a href=\"' + $json.schedulingLink + '\">' + $json.schedulingLink + '</a>' : 'Checking in on ' + $json.service + '. If you have questions, need help with the intake form, or want to schedule your kickoff, just reply to this email.'))}}</p><p>{{$json.business}}</p><p style=\"font-size:12px;color:#555\">To stop onboarding messages, reply with UNSUBSCRIBE.</p>",
+        "options": {}
+      },
+      "id": "email-step",
+      "name": "Email — Onboarding Step",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1720,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "from": "={{$env.TWILIO_FROM || '+15551234567'}}",
+        "to": "={{$json.phone}}",
+        "message": "={{'Hi ' + $json.firstName + ', ' + ($json.nextStage === 1 ? 'welcome to ' + $json.business + '. Please fill out your intake form: ' + $json.intakeLink : ($json.nextStage === 2 ? 'a friendly reminder to complete your intake form: ' + $json.intakeLink : ($json.nextStage === 3 ? 'next step is a kickoff call. Pick a time: ' + $json.schedulingLink : 'checking in on ' + $json.service + '. Reply with any questions.'))) + ' Reply STOP to opt out.'}}"
+      },
+      "id": "sms-step",
+      "name": "Twilio SMS — Onboarding Step",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1720,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.ownerEmail}}",
+        "subject": "={{'Onboarding check-in: ' + $json.clientId + ' reached day 10'}}",
+        "html": "=<p>Client {{$json.clientId}} ({{$json.name}}) signed {{$json.daysSinceSigned}} days ago and has reached the day-10 onboarding check-in.</p><p>Service: {{$json.service}}<br/>Intake status: {{$json.intakeDone ? 'complete' : 'not complete'}}<br/>Email: {{$json.email}}<br/>Phone: {{$json.phone}}</p><p>Consider a personal call, then set status to completed on the tracker when onboarding is finished.</p>",
+        "options": {}
+      },
+      "id": "email-owner-final",
+      "name": "Email — Owner Check-in Alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1720,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_ONBOARDING_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Onboarding"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "client_id"
+          ],
+          "value": {
+            "client_id": "={{$('Classify Onboarding Steps').item.json.clientId}}",
+            "onboarding_stage": "={{$('Classify Onboarding Steps').item.json.nextStage}}",
+            "last_sent_at": "={{$now.toISO()}}"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-update",
+      "name": "Sheets — Update Onboarding Stage",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2000,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "onboarding-reply",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-reply",
+      "name": "Webhook — Client Reply",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        160,
+        800
+      ],
+      "webhookId": "demo-onboarding-reply"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json || {};\nconst body = raw.body && typeof raw.body === 'object' && !Array.isArray(raw.body) ? raw.body : raw;\nconst fromRaw = String(body.From || body.from || body.phone || body.FromNumber || '').trim();\nconst emailField = String(body.email || body.from_email || body.FromEmail || body.sender || '').trim();\nconst emailFromFrom = fromRaw.includes('@') ? fromRaw : '';\nconst phone = emailFromFrom ? '' : fromRaw;\nconst email = (emailField || emailFromFrom).toLowerCase();\nconst text = String(body.Body || body.body || body.Message || body.text || body.reply || '').trim();\nconst STOP_WORDS = new Set(['stop', 'stopall', 'unsubscribe', 'cancel', 'end', 'quit', 'optout', 'opt out', 'remove']);\nconst normalized = text.toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\\s+/g, ' ').trim();\nconst isStop = STOP_WORDS.has(normalized) || /^(stop|unsubscribe)\\b/.test(normalized) || body.unsubscribe === true;\nreturn [{\n  json: {\n    event: 'onboarding_reply',\n    clientId: String(body.client_id || body.clientId || '').trim(),\n    name: String(body.name || body.client_name || '').trim(),\n    phone,\n    phoneDigits: phone.replace(/\\D/g, '').slice(-10),\n    email,\n    reply: text,\n    isStop,\n    ownerEmail: String(body.owner_email || 'owner@YOURDOMAIN.com').trim(),\n    receivedAt: new Date().toISOString()\n  }\n}];\n"
+      },
+      "id": "parse-reply",
+      "name": "Parse Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_ONBOARDING_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Onboarding"
+        },
+        "options": {}
+      },
+      "id": "sheets-read-reply",
+      "name": "Sheets — Read Tracker For Reply",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        680,
+        800
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const reply = $('Parse Reply').first().json;\nconst rows = $input.all().map(i => i.json || {});\nfunction digits(v) { return String(v || '').replace(/\\D/g, '').slice(-10); }\n\nlet match = null;\nfor (const row of rows) {\n  const rowId = String(row.client_id || '').trim();\n  const rowEmail = String(row.email || '').trim().toLowerCase();\n  const rowDigits = digits(row.phone);\n  if (reply.clientId && rowId && reply.clientId === rowId) { match = row; break; }\n  if (reply.email && rowEmail && reply.email === rowEmail) { match = row; break; }\n  if (reply.phoneDigits && rowDigits && reply.phoneDigits === rowDigits) { match = row; break; }\n}\nconst matched = Boolean(match);\nreturn [{\n  json: {\n    ...reply,\n    matched,\n    matchedClientId: matched ? String(match.client_id || '').trim() : '',\n    matchedName: matched ? String(match.client_name || match.name || '').trim() : '',\n    matchedService: matched ? String(match.service || '').trim() : '',\n    matchedIntakeStatus: matched ? String(match.intake_status || '').trim() : '',\n    matchedStage: matched ? String(match.onboarding_stage ?? '').trim() : '',\n    shouldOptOut: matched && reply.isStop && Boolean(String(match.client_id || '').trim()),\n    ownerEmail: (matched && String(match.owner_email || '').trim()) || reply.ownerEmail\n  }\n}];\n"
+      },
+      "id": "match-reply",
+      "name": "Match Reply To Client",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.ownerEmail}}",
+        "subject": "={{$json.isStop ? 'Client opted out of onboarding messages' : 'Client replied during onboarding'}}",
+        "html": "=<p>A client replied during onboarding.</p><p>Client: {{$json.matchedClientId || $json.clientId}}<br/>Name: {{$json.matchedName || $json.name}}<br/>Phone: {{$json.phone}}<br/>Email: {{$json.email}}<br/>Service: {{$json.matchedService}}<br/>Intake status: {{$json.matchedIntakeStatus}}<br/>Onboarding stage: {{$json.matchedStage}}<br/>Found on sheet: {{$json.matched ? 'yes' : 'no'}}<br/>STOP / opt-out: {{$json.isStop ? 'yes' : 'no'}}</p><p>Reply:</p><p>{{$json.reply}}</p>{{$json.shouldOptOut ? '<p>The row was marked opted_out on the sheet.</p>' : ''}}",
+        "options": {}
+      },
+      "id": "email-owner-reply",
+      "name": "Email — Owner Reply Alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1200,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "stop",
+              "leftValue": "={{$json.shouldOptOut}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-stop",
+      "name": "IF STOP Reply And Matched?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_ONBOARDING_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Onboarding"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "client_id"
+          ],
+          "value": {
+            "client_id": "={{$json.matchedClientId}}",
+            "opted_out": "yes"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-optout",
+      "name": "Sheets — Mark Opted Out",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1720,
+        720
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, event: 'onboarding_reply', optedOut: $('Match Reply To Client').first().json.shouldOptOut } }}",
+        "options": {}
+      },
+      "id": "respond-reply",
+      "name": "Respond to Reply Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1980,
+        800
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule — Daily 9:00 AM": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Read Onboarding Tracker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook — New Client Signed": {
+      "main": [
+        [
+          {
+            "node": "Normalize New Client",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize New Client": {
+      "main": [
+        [
+          {
+            "node": "IF New Client Record?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF New Client Record?": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Log New Client",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sheets — Read Onboarding Tracker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Log New Client": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Read Onboarding Tracker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Read Onboarding Tracker": {
+      "main": [
+        [
+          {
+            "node": "Classify Onboarding Steps",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Onboarding Steps": {
+      "main": [
+        [
+          {
+            "node": "IF Has Email?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "IF Has Phone?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "IF Final Stage?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Has Email?": {
+      "main": [
+        [
+          {
+            "node": "Email — Onboarding Step",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "IF Has Phone?": {
+      "main": [
+        [
+          {
+            "node": "Twilio SMS — Onboarding Step",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "IF Final Stage?": {
+      "main": [
+        [
+          {
+            "node": "Email — Owner Check-in Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Email — Onboarding Step": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Update Onboarding Stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio SMS — Onboarding Step": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Update Onboarding Stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email — Owner Check-in Alert": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Update Onboarding Stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook — Client Reply": {
+      "main": [
+        [
+          {
+            "node": "Parse Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Reply": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Read Tracker For Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Read Tracker For Reply": {
+      "main": [
+        [
+          {
+            "node": "Match Reply To Client",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match Reply To Client": {
+      "main": [
+        [
+          {
+            "node": "Email — Owner Reply Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email — Owner Reply Alert": {
+      "main": [
+        [
+          {
+            "node": "IF STOP Reply And Matched?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF STOP Reply And Matched?": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Mark Opted Out",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Reply Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Mark Opted Out": {
+      "main": [
+        [
+          {
+            "node": "Respond to Reply Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/New_York"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "demo-portfolio-basileion"
+  },
+  "pinData": {},
+  "versionId": "1",
+  "tags": [
+    {
+      "name": "portfolio"
+    },
+    {
+      "name": "client-onboarding"
+    }
+  ]
+}

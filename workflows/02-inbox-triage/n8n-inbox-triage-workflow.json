@@ -1,0 +1,202 @@
+{
+  "name": "AI Inbox Triage + Auto-Reply Drafts",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": { "item": [{ "mode": "everyMinute" }] },
+        "simple": false,
+        "filters": {
+          "readStatus": "unread",
+          "sender": ""
+        },
+        "options": { "downloadAttachments": false }
+      },
+      "id": "gmail-trigger",
+      "name": "Gmail — New Unread",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 320]
+    },
+    {
+      "parameters": {
+        "jsCode": "const m = $input.first().json;\nconst from = m.from?.value?.[0]?.address || m.from || '';\nconst subject = m.subject || '(no subject)';\nconst snippet = m.snippet || '';\nconst body = (m.textPlain || m.textHtml || m.text || snippet || '').toString().slice(0, 4000);\nconst threadId = m.threadId || m.id;\nconst messageId = m.id;\nreturn [{ json: { from, subject, snippet, body, threadId, messageId, receivedAt: m.date || new Date().toISOString() } }];"
+      },
+      "id": "extract",
+      "name": "Extract Email Fields",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 320]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4o-mini"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "You triage inbound business email for an AI automation agency owner. Classify and draft a reply. Reply ONLY with JSON: {\"category\":\"sales|support|billing|spam|personal|vendor\",\"priority\":\"high|normal|low\",\"urgency_reason\":string,\"labels\":string[],\"draft_subject\":string,\"draft_body\":string,\"needs_human\":boolean}"
+            },
+            {
+              "content": "=From: {{$json.from}}\nSubject: {{$json.subject}}\nBody:\n{{$json.body}}"
+            }
+          ]
+        },
+        "options": { "temperature": 0.2 }
+      },
+      "id": "ai-triage",
+      "name": "AI Triage + Draft",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [680, 320]
+    },
+    {
+      "parameters": {
+        "jsCode": "const email = $('Extract Email Fields').first().json;\nlet raw = $input.first().json.message?.content || $input.first().json.text || $input.first().json;\nif (typeof raw === 'object' && raw.message) raw = raw.message.content || raw.message;\nif (typeof raw !== 'string') raw = JSON.stringify(raw);\nlet t;\ntry {\n  const m = raw.match(/\\{[\\s\\S]*\\}/);\n  t = JSON.parse(m ? m[0] : raw);\n} catch (e) {\n  t = { category: 'support', priority: 'normal', urgency_reason: 'parse_fail', labels: ['needs-review'], draft_subject: 'Re: ' + email.subject, draft_body: 'Thanks for your email — reviewing and will reply shortly.', needs_human: true };\n}\nreturn [{ json: { ...email, category: t.category || 'support', priority: t.priority || 'normal', urgency_reason: t.urgency_reason || '', labels: t.labels || [], draft_subject: t.draft_subject || ('Re: ' + email.subject), draft_body: t.draft_body || '', needs_human: t.needs_human !== false } }];"
+      },
+      "id": "parse-triage",
+      "name": "Parse Triage JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 320]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_TRIAGE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Inbox"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "from": "={{$json.from}}",
+            "subject": "={{$json.subject}}",
+            "category": "={{$json.category}}",
+            "priority": "={{$json.priority}}",
+            "needs_human": "={{$json.needs_human}}",
+            "draft_subject": "={{$json.draft_subject}}",
+            "draft_body": "={{$json.draft_body}}",
+            "received_at": "={{$json.receivedAt}}"
+          }
+        },
+        "options": {}
+      },
+      "id": "log-sheet",
+      "name": "Sheets — Triage Log",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1120, 320]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": false, "leftValue": "", "typeValidation": "loose" },
+          "conditions": [
+            {
+              "id": "not-spam",
+              "leftValue": "={{$json.category}}",
+              "rightValue": "spam",
+              "operator": { "type": "string", "operation": "notEquals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-not-spam",
+      "name": "IF Not Spam?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1340, 320]
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "operation": "create",
+        "subject": "={{$json.draft_subject}}",
+        "emailType": "text",
+        "message": "={{$json.draft_body}}",
+        "options": {
+          "threadId": "={{$json.threadId}}"
+        }
+      },
+      "id": "gmail-draft",
+      "name": "Gmail — Create Draft Reply",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1560, 220]
+    },
+    {
+      "parameters": {
+        "channel": "#inbox-alerts",
+        "text": "=*:incoming_envelope: {{$json.priority.toUpperCase()}} · {{$json.category}}*\nFrom: {{$json.from}}\nSubject: {{$json.subject}}\nReason: {{$json.urgency_reason}}\nDraft ready in Gmail (needs human send: {{$json.needs_human}})",
+        "otherOptions": {}
+      },
+      "id": "slack-alert",
+      "name": "Slack — Priority Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1780, 220]
+    },
+    {
+      "parameters": {
+        "operation": "addLabels",
+        "messageId": "={{$('Parse Triage JSON').item.json.messageId}}",
+        "labelIds": ["SPAM"]
+      },
+      "id": "label-spam",
+      "name": "Gmail — Label Spam",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [1560, 420]
+    }
+  ],
+  "connections": {
+    "Gmail — New Unread": {
+      "main": [[{ "node": "Extract Email Fields", "type": "main", "index": 0 }]]
+    },
+    "Extract Email Fields": {
+      "main": [[{ "node": "AI Triage + Draft", "type": "main", "index": 0 }]]
+    },
+    "AI Triage + Draft": {
+      "main": [[{ "node": "Parse Triage JSON", "type": "main", "index": 0 }]]
+    },
+    "Parse Triage JSON": {
+      "main": [[{ "node": "Sheets — Triage Log", "type": "main", "index": 0 }]]
+    },
+    "Sheets — Triage Log": {
+      "main": [[{ "node": "IF Not Spam?", "type": "main", "index": 0 }]]
+    },
+    "IF Not Spam?": {
+      "main": [
+        [{ "node": "Gmail — Create Draft Reply", "type": "main", "index": 0 }],
+        [{ "node": "Gmail — Label Spam", "type": "main", "index": 0 }]
+      ]
+    },
+    "Gmail — Create Draft Reply": {
+      "main": [[{ "node": "Slack — Priority Alert", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": { "executionOrder": "v1" },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "demo-portfolio-basileion"
+  },
+  "pinData": {},
+  "versionId": "1",
+  "tags": [
+    { "name": "portfolio" },
+    { "name": "inbox" },
+    { "name": "ai" }
+  ]
+}

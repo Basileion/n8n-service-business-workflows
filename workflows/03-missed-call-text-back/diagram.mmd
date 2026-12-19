@@ -1,0 +1,11 @@
+flowchart LR
+  A[Webhook<br/>Call / Event] --> B[Normalize<br/>Event]
+  B --> C{Event<br/>Type}
+  C -->|missed_call| D[Twilio SMS<br/>Text-Back]
+  C -->|appointment_reminder| E[AI Compose<br/>Reminder]
+  C -->|other| F[Unhandled<br/>Log Only]
+  E --> G[Twilio SMS<br/>Reminder]
+  D --> H[Sheets<br/>CRM Log]
+  G --> H
+  F --> H
+  H --> I[Respond OK]

@@ -1,0 +1,621 @@
+{
+  "name": "Quote & Estimate Follow-up — Day 2, 5, and 10",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 9,
+              "triggerAtMinute": 30
+            }
+          ]
+        }
+      },
+      "id": "schedule",
+      "name": "Schedule — Daily 9:30 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        160,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "quote-sent",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "webhook-quote",
+      "name": "Webhook — New Quote Sent",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        160,
+        400
+      ],
+      "webhookId": "demo-quote-sent"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json || {};\nconst body = raw.body && typeof raw.body === 'object' && !Array.isArray(raw.body) ? raw.body : raw;\nconst quote = body.quote && typeof body.quote === 'object' ? body.quote : body;\n\nconst quoteId = String(quote.quote_id || quote.quoteId || quote.estimate_id || quote.id || '').trim();\nconst name = String(quote.customer_name || quote.name || '').trim();\nconst email = String(quote.email || quote.customer_email || '').trim();\nconst phone = String(quote.phone || quote.customer_phone || '').trim();\nconst isNewQuote = Boolean(quoteId || name || email || phone || quote.sent_at);\n\nif (!isNewQuote) {\n  return [{ json: { isNewQuote: false, runFollowUp: true } }];\n}\n\nconst sentAt = quote.sent_at || quote.sentAt || new Date().toISOString();\nreturn [{\n  json: {\n    isNewQuote: true,\n    runFollowUp: false,\n    quote_id: quoteId || ('Q-' + Date.now()),\n    customer_name: name,\n    email,\n    phone,\n    service: String(quote.service || quote.job || '').trim(),\n    amount: String(quote.amount ?? quote.estimate_amount ?? '').trim(),\n    sent_at: sentAt,\n    status: String(quote.status || 'sent').trim() || 'sent',\n    booking_link: String(quote.booking_link || quote.approval_link || quote.bookingLink || 'https://YOURDOMAIN.com/approve').trim(),\n    followup_stage: String(quote.followup_stage ?? '').trim(),\n    last_followed_up_at: String(quote.last_followed_up_at || '').trim(),\n    business_name: String(quote.business_name || quote.business || '').trim(),\n    owner_email: String(quote.owner_email || 'owner@YOURDOMAIN.com').trim()\n  }\n}];\n"
+      },
+      "id": "normalize-quote",
+      "name": "Normalize Quote Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        400,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "new-quote",
+              "leftValue": "={{$json.isNewQuote}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-new-quote",
+      "name": "IF New Quote Record?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        640,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_QUOTE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Quotes"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "quote_id": "={{$json.quote_id}}",
+            "customer_name": "={{$json.customer_name}}",
+            "email": "={{$json.email}}",
+            "phone": "={{$json.phone}}",
+            "service": "={{$json.service}}",
+            "amount": "={{$json.amount}}",
+            "sent_at": "={{$json.sent_at}}",
+            "status": "={{$json.status}}",
+            "booking_link": "={{$json.booking_link}}",
+            "followup_stage": "={{$json.followup_stage}}",
+            "last_followed_up_at": "={{$json.last_followed_up_at}}",
+            "business_name": "={{$json.business_name}}",
+            "owner_email": "={{$json.owner_email}}"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-append",
+      "name": "Sheets — Log New Quote",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        900,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_QUOTE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Quotes"
+        },
+        "options": {}
+      },
+      "id": "sheets-read",
+      "name": "Sheets — Read Quote Tracker",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        900,
+        220
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const tz = 'America/New_York';\nconst closed = new Set(['accepted', 'declined', 'expired', 'paused']);\n\nfunction ymdInTz(date, timeZone) {\n  return new Intl.DateTimeFormat('en-CA', {\n    timeZone,\n    year: 'numeric',\n    month: '2-digit',\n    day: '2-digit'\n  }).format(date);\n}\n\nfunction sentYmd(value) {\n  if (value === undefined || value === null || value === '') return null;\n  const s = String(value).trim();\n  const m = s.match(/^(\\d{4}-\\d{2}-\\d{2})$/);\n  if (m) return m[1];\n  const d = new Date(s);\n  if (Number.isNaN(d.getTime())) {\n    const m2 = s.match(/^(\\d{4}-\\d{2}-\\d{2})/);\n    return m2 ? m2[1] : null;\n  }\n  return ymdInTz(d, tz);\n}\n\nfunction dayNumber(ymd) {\n  const [y, m, d] = ymd.split('-').map(Number);\n  return Math.round(Date.UTC(y, m - 1, d) / 86400000);\n}\n\nfunction stageOf(value) {\n  const s = String(value ?? '').trim().toLowerCase();\n  if (!s) return 0;\n  const n = Number(s.replace(/^stage[-_\\s]?/, ''));\n  return Number.isFinite(n) ? n : 0;\n}\n\nconst today = ymdInTz(new Date(), tz);\nconst todayNum = dayNumber(today);\nconst out = [];\n\nfor (const item of $input.all()) {\n  const row = item.json || {};\n  const quoteId = String(row.quote_id || row.quoteId || row.estimate_id || '').trim();\n  if (!quoteId) continue;\n\n  const status = String(row.status || '').trim().toLowerCase();\n  if (closed.has(status)) continue;\n\n  const email = String(row.email || row.customer_email || '').trim();\n  const phone = String(row.phone || row.customer_phone || '').trim();\n  const emailOk = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email);\n  const phoneOk = phone.replace(/\\D/g, '').length >= 10;\n  if (!emailOk && !phoneOk) continue;\n\n  const sent = sentYmd(row.sent_at || row.sentAt);\n  if (!sent) continue;\n  const daysSinceSent = todayNum - dayNumber(sent);\n  const stage = stageOf(row.followup_stage ?? row.followupStage ?? row.stage);\n\n  // Send the next unsent stage once the quote is old enough for that stage.\n  let nextStage = 0;\n  if (stage < 1 && daysSinceSent >= 2) nextStage = 1;\n  else if (stage === 1 && daysSinceSent >= 5) nextStage = 2;\n  else if (stage === 2 && daysSinceSent >= 10) nextStage = 3;\n  if (!nextStage) continue;\n\n  out.push({\n    json: {\n      quoteId,\n      name: String(row.customer_name || row.name || 'there').trim() || 'there',\n      email: emailOk ? email : '',\n      phone: phoneOk ? phone : '',\n      hasEmail: emailOk,\n      hasPhone: phoneOk,\n      service: String(row.service || row.job || 'your estimate').trim() || 'your estimate',\n      amount: String(row.amount ?? '').trim(),\n      sentAt: sent,\n      status: status || 'sent',\n      bookingLink: String(row.booking_link || row.approval_link || row.bookingLink || 'https://YOURDOMAIN.com/approve').trim(),\n      business: String(row.business_name || row.business || 'our team').trim(),\n      ownerEmail: String(row.owner_email || row.ownerEmail || 'owner@YOURDOMAIN.com').trim(),\n      daysSinceSent,\n      previousStage: stage,\n      nextStage,\n      isFinalStage: nextStage === 3,\n      today\n    }\n  });\n}\n\nreturn out;\n"
+      },
+      "id": "classify",
+      "name": "Classify Quote Follow-ups",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1160,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "has-email",
+              "leftValue": "={{$json.hasEmail}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-email",
+      "name": "IF Has Email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1420,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "has-phone",
+              "leftValue": "={{$json.hasPhone}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-phone",
+      "name": "IF Has Phone?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1420,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "final-stage",
+              "leftValue": "={{$json.isFinalStage}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-final",
+      "name": "IF Final Stage?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1420,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.email}}",
+        "subject": "={{$json.nextStage === 1 ? ('Checking in on ' + $json.service) : ($json.nextStage === 2 ? ('Questions about ' + $json.service + '?') : ('Closing the loop on ' + $json.service))}}",
+        "html": "=<p>Hi {{$json.name}},</p><p>{{$json.nextStage === 1 ? 'Just making sure our estimate came through. If you have any questions about ' + $json.service + ', reply to this email and we will help.' : ($json.nextStage === 2 ? 'Following up on ' + $json.service + '. Common questions are about timing, what is included, and how to approve the estimate. You can review or approve it here: ' + $json.bookingLink : 'This is a polite final note to close the loop on ' + $json.service + '. If you still want to move forward, you can approve it here: ' + $json.bookingLink + '. If you have decided not to proceed, no reply is needed.')}}</p><p>Quote: {{$json.quoteId}}{{$json.amount ? ('<br/>Amount: ' + $json.amount) : ''}}</p><p>{{$json.business}}</p>",
+        "options": {}
+      },
+      "id": "email-followup",
+      "name": "Email — Prospect Follow-up",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1680,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "from": "={{$env.TWILIO_FROM || '+15551234567'}}",
+        "to": "={{$json.phone}}",
+        "message": "={{'Hi ' + $json.name + ', ' + ($json.nextStage === 1 ? 'Just making sure our estimate came through. Reply with any questions.' : ($json.nextStage === 2 ? 'Following up on ' + $json.service + '. Common questions are about timing, what is included, and how to approve. Approve or book: ' + $json.bookingLink : 'A polite final note to close the loop on ' + $json.service + '. If you still want to move forward: ' + $json.bookingLink)) + ' Reply STOP to opt out.'}}"
+      },
+      "id": "sms-followup",
+      "name": "Twilio SMS — Prospect Follow-up",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1680,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.ownerEmail}}",
+        "subject": "={{'Quote follow-up: ' + $json.quoteId + ' reached the final stage'}}",
+        "html": "=<p>Quote {{$json.quoteId}} for {{$json.name}} was sent {{$json.daysSinceSent}} days ago and has reached the final close-the-loop stage.</p><p>Service: {{$json.service}}<br/>Amount: {{$json.amount}}<br/>Email: {{$json.email}}<br/>Phone: {{$json.phone}}<br/>Status: {{$json.status}}</p><p>Decide whether to call the prospect or close out the quote.</p>",
+        "options": {}
+      },
+      "id": "owner-final",
+      "name": "Email — Owner Alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1680,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_QUOTE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Quotes"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "quote_id"
+          ],
+          "value": {
+            "quote_id": "={{$('Classify Quote Follow-ups').item.json.quoteId}}",
+            "followup_stage": "={{$('Classify Quote Follow-ups').item.json.nextStage}}",
+            "last_followed_up_at": "={{$now.toISO()}}"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-update",
+      "name": "Sheets — Update Follow-up Stage",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1960,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "quote-reply",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-reply",
+      "name": "Webhook — Prospect Reply",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        160,
+        760
+      ],
+      "webhookId": "demo-quote-reply"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json || {};\nconst body = raw.body && typeof raw.body === 'object' && !Array.isArray(raw.body) ? raw.body : raw;\nconst phone = String(body.From || body.phone || body.FromNumber || '').trim();\nconst email = String(body.email || body.from_email || body.FromEmail || '').trim();\nconst text = String(body.Body || body.body || body.Message || body.text || body.reply || '').trim();\nreturn [{\n  json: {\n    event: 'quote_reply',\n    quoteId: String(body.quote_id || body.quoteId || '').trim(),\n    name: String(body.name || body.customer_name || '').trim(),\n    phone,\n    email,\n    reply: text,\n    ownerEmail: String(body.owner_email || 'owner@YOURDOMAIN.com').trim(),\n    receivedAt: new Date().toISOString()\n  }\n}];\n"
+      },
+      "id": "parse-reply",
+      "name": "Parse Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        400,
+        760
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.ownerEmail}}",
+        "subject": "Prospect replied about a quote",
+        "html": "=<p>A prospect replied about a quote.</p><p>Quote: {{$json.quoteId}}<br/>Name: {{$json.name}}<br/>Phone: {{$json.phone}}<br/>Email: {{$json.email}}</p><p>Reply:</p><p>{{$json.reply}}</p>",
+        "options": {}
+      },
+      "id": "owner-reply",
+      "name": "Email — Owner Reply Alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        640,
+        760
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, event: 'quote_reply' } }}",
+        "options": {}
+      },
+      "id": "respond-reply",
+      "name": "Respond to Reply Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        900,
+        760
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule — Daily 9:30 AM": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Read Quote Tracker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook — New Quote Sent": {
+      "main": [
+        [
+          {
+            "node": "Normalize Quote Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Quote Event": {
+      "main": [
+        [
+          {
+            "node": "IF New Quote Record?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF New Quote Record?": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Log New Quote",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sheets — Read Quote Tracker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Read Quote Tracker": {
+      "main": [
+        [
+          {
+            "node": "Classify Quote Follow-ups",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Quote Follow-ups": {
+      "main": [
+        [
+          {
+            "node": "IF Has Email?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "IF Has Phone?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "IF Final Stage?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Has Email?": {
+      "main": [
+        [
+          {
+            "node": "Email — Prospect Follow-up",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "IF Has Phone?": {
+      "main": [
+        [
+          {
+            "node": "Twilio SMS — Prospect Follow-up",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "IF Final Stage?": {
+      "main": [
+        [
+          {
+            "node": "Email — Owner Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Email — Prospect Follow-up": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Update Follow-up Stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio SMS — Prospect Follow-up": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Update Follow-up Stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email — Owner Alert": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Update Follow-up Stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook — Prospect Reply": {
+      "main": [
+        [
+          {
+            "node": "Parse Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Reply": {
+      "main": [
+        [
+          {
+            "node": "Email — Owner Reply Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email — Owner Reply Alert": {
+      "main": [
+        [
+          {
+            "node": "Respond to Reply Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/New_York"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "demo-portfolio-basileion"
+  },
+  "pinData": {},
+  "versionId": "1",
+  "tags": [
+    {
+      "name": "portfolio"
+    },
+    {
+      "name": "quote-follow-up"
+    }
+  ]
+}

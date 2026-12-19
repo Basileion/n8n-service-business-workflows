@@ -1,0 +1,789 @@
+{
+  "name": "Service Contract and Warranty Renewal Reminders — 30, 14, and 3 Days Before",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8,
+              "triggerAtMinute": 30
+            }
+          ]
+        }
+      },
+      "id": "schedule",
+      "name": "Schedule — Daily 8:30 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        160,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "contract-added",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "webhook-contract",
+      "name": "Webhook — New Contract",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        160,
+        420
+      ],
+      "webhookId": "demo-contract-added"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json || {};\nconst body = raw.body && typeof raw.body === 'object' && !Array.isArray(raw.body) ? raw.body : raw;\nconst c = body.contract && typeof body.contract === 'object' ? body.contract : body;\nconst contractId = String(c.contract_id || c.contractId || c.warranty_id || c.id || '').trim();\nconst name = String(c.customer_name || c.name || '').trim();\nconst email = String(c.email || c.customer_email || '').trim();\nconst phone = String(c.phone || c.customer_phone || '').trim();\nconst isNewContract = Boolean(contractId || name || email || phone || c.end_date);\n\nif (!isNewContract) {\n  return [{ json: { isNewContract: false, runRenewals: true } }];\n}\n\nreturn [{\n  json: {\n    isNewContract: true,\n    runRenewals: false,\n    contract_id: contractId || ('K-' + Date.now()),\n    customer_name: name,\n    email,\n    phone,\n    plan_name: String(c.plan_name || c.contract_type || c.plan || '').trim(),\n    start_date: String(c.start_date || '').trim(),\n    end_date: String(c.end_date || c.expires_at || c.renewal_date || '').trim(),\n    status: String(c.status || 'active').trim() || 'active',\n    renewal_link: String(c.renewal_link || 'https://YOURDOMAIN.com/renew').trim(),\n    renewal_stage: '',\n    last_reminder_at: '',\n    opted_out: String(c.opted_out || '').trim(),\n    business_name: String(c.business_name || c.business || '').trim(),\n    owner_email: String(c.owner_email || 'owner@YOURDOMAIN.com').trim()\n  }\n}];\n"
+      },
+      "id": "normalize",
+      "name": "Normalize Contract Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "new-contract",
+              "leftValue": "={{$json.isNewContract}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-new",
+      "name": "IF New Contract Record?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_CONTRACTS_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Contracts"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "contract_id": "={{$json.contract_id}}",
+            "customer_name": "={{$json.customer_name}}",
+            "email": "={{$json.email}}",
+            "phone": "={{$json.phone}}",
+            "plan_name": "={{$json.plan_name}}",
+            "start_date": "={{$json.start_date}}",
+            "end_date": "={{$json.end_date}}",
+            "status": "={{$json.status}}",
+            "renewal_link": "={{$json.renewal_link}}",
+            "renewal_stage": "={{$json.renewal_stage}}",
+            "last_reminder_at": "={{$json.last_reminder_at}}",
+            "opted_out": "={{$json.opted_out}}",
+            "business_name": "={{$json.business_name}}",
+            "owner_email": "={{$json.owner_email}}"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-log",
+      "name": "Sheets — Log New Contract",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        940,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_CONTRACTS_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Contracts"
+        },
+        "options": {}
+      },
+      "id": "sheets-read",
+      "name": "Sheets — Read Contracts Tracker",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        940,
+        200
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const tz = 'America/New_York';\n\n// Days before end_date when each stage may go out. Stages go out in order, one per run.\nconst STAGE_DAYS = { 1: 30, 2: 14, 3: 3 };\n// After the end date, send at most one lapsed-renewal note, and only within this many days.\nconst LAPSED_WINDOW_DAYS = 30;\nconst LAPSED_STAGE = 4;\nconst ACTIVE_STATUSES = new Set(['', 'active', 'current']);\nconst DEFAULT_RENEWAL_LINK = 'https://YOURDOMAIN.com/renew';\n\nfunction ymdInTz(date, timeZone) {\n  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);\n}\nfunction toYmd(value) {\n  if (value === undefined || value === null || value === '') return null;\n  const s = String(value).trim();\n  const m = s.match(/^(\\d{4}-\\d{2}-\\d{2})$/);\n  if (m) return m[1];\n  const d = new Date(s);\n  if (Number.isNaN(d.getTime())) {\n    const m2 = s.match(/^(\\d{4}-\\d{2}-\\d{2})/);\n    return m2 ? m2[1] : null;\n  }\n  return ymdInTz(d, tz);\n}\nfunction dayNumber(ymd) {\n  const [y, m, d] = ymd.split('-').map(Number);\n  return Math.round(Date.UTC(y, m - 1, d) / 86400000);\n}\nfunction stageOf(value) {\n  const s = String(value ?? '').trim().toLowerCase();\n  if (!s) return 0;\n  const n = Number(s.replace(/^stage[-_\\s]?/, ''));\n  return Number.isFinite(n) ? n : 0;\n}\nfunction isOptedOut(value) {\n  const s = String(value ?? '').trim().toLowerCase();\n  return ['yes', 'y', 'true', '1', 'opted_out', 'opted out', 'stop', 'unsubscribed', 'x'].includes(s);\n}\nconst norm = (v) => String(v ?? '').trim().toLowerCase().replace(/[\\s-]+/g, '_');\n\nconst today = ymdInTz(new Date(), tz);\nconst todayNum = dayNumber(today);\nconst out = [];\n\nfor (const item of $input.all()) {\n  const row = item.json || {};\n  const contractId = String(row.contract_id || row.contractId || row.warranty_id || '').trim();\n  if (!contractId) continue;\n\n  // Only active contracts. Renewed, cancelled, paused, lapsed, declined, etc. are skipped.\n  if (!ACTIVE_STATUSES.has(norm(row.status))) continue;\n  if (isOptedOut(row.opted_out ?? row.optedOut)) continue;\n\n  const email = String(row.email || row.customer_email || '').trim();\n  const phone = String(row.phone || row.customer_phone || '').trim();\n  const emailOk = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email);\n  const phoneOk = phone.replace(/\\D/g, '').length >= 10;\n  if (!emailOk && !phoneOk) continue;\n\n  const end = toYmd(row.end_date || row.expires_at || row.renewal_date);\n  if (!end) continue;\n  const daysUntilEnd = dayNumber(end) - todayNum;\n  const stage = stageOf(row.renewal_stage);\n\n  let nextStage = 0;\n  if (daysUntilEnd >= 0) {\n    if (stage < 1 && daysUntilEnd <= STAGE_DAYS[1]) nextStage = 1;\n    else if (stage === 1 && daysUntilEnd <= STAGE_DAYS[2]) nextStage = 2;\n    else if (stage === 2 && daysUntilEnd <= STAGE_DAYS[3]) nextStage = 3;\n  } else if (stage < LAPSED_STAGE && -daysUntilEnd <= LAPSED_WINDOW_DAYS) {\n    nextStage = LAPSED_STAGE;\n  }\n  if (!nextStage) continue;\n\n  const name = String(row.customer_name || row.name || '').trim();\n  out.push({\n    json: {\n      contractId,\n      name: name || 'there',\n      firstName: (name || 'there').split(/\\s+/)[0],\n      email: emailOk ? email : '',\n      phone: phoneOk ? phone : '',\n      hasEmail: emailOk,\n      hasPhone: phoneOk,\n      plan: String(row.plan_name || row.contract_type || 'service plan').trim() || 'service plan',\n      endDate: end,\n      daysUntilEnd,\n      previousStage: stage,\n      nextStage,\n      isLapsed: nextStage === LAPSED_STAGE,\n      needsOwnerAlert: nextStage === 3 || nextStage === LAPSED_STAGE,\n      renewalLink: String(row.renewal_link || DEFAULT_RENEWAL_LINK).trim(),\n      business: String(row.business_name || row.business || 'our team').trim() || 'our team',\n      ownerEmail: String(row.owner_email || 'owner@YOURDOMAIN.com').trim(),\n      today\n    }\n  });\n}\n\nreturn out;\n"
+      },
+      "id": "classify",
+      "name": "Classify Renewal Reminders",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "has-email",
+              "leftValue": "={{$json.hasEmail}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-email",
+      "name": "IF Has Email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1460,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "has-phone",
+              "leftValue": "={{$json.hasPhone}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-phone",
+      "name": "IF Has Phone?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1460,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "owner-alert",
+              "leftValue": "={{$json.needsOwnerAlert}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-owner",
+      "name": "IF Owner Alert Needed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1460,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.email}}",
+        "subject": "={{$json.nextStage === 4 ? 'Your ' + $json.plan + ' has ended' : 'Your ' + $json.plan + ' renewal: ' + $json.endDate}}",
+        "html": "=<p>Hi {{$json.firstName}},</p><p>{{$json.nextStage === 1 ? 'Your ' + $json.plan + ' with ' + $json.business + ' is due for renewal on ' + $json.endDate + '. You can renew here: ' : ($json.nextStage === 2 ? 'A reminder that your ' + $json.plan + ' renews on ' + $json.endDate + '. To keep your coverage without a gap, you can renew here: ' : ($json.nextStage === 3 ? 'Your ' + $json.plan + ' ends on ' + $json.endDate + '. If you would like to renew, you can do it here: ' : 'Your ' + $json.plan + ' ended on ' + $json.endDate + '. If you would like to renew it, you can do that here: '))}}<a href=\"{{$json.renewalLink}}\">{{$json.renewalLink}}</a></p><p>If you have questions about your plan, just reply to this email.</p><p>{{$json.business}}</p><p style=\"font-size:12px;color:#555\">To stop renewal reminders, reply with UNSUBSCRIBE.</p>",
+        "options": {}
+      },
+      "id": "email-reminder",
+      "name": "Email — Renewal Reminder",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1720,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "from": "={{$env.TWILIO_FROM || '+15551234567'}}",
+        "to": "={{$json.phone}}",
+        "message": "={{'Hi ' + $json.firstName + ', ' + ($json.nextStage === 1 ? 'your ' + $json.plan + ' is due for renewal on ' + $json.endDate + '. Renew: ' : ($json.nextStage === 2 ? 'a reminder that your ' + $json.plan + ' renews on ' + $json.endDate + '. Renew: ' : ($json.nextStage === 3 ? 'your ' + $json.plan + ' ends on ' + $json.endDate + '. Renew: ' : 'your ' + $json.plan + ' ended on ' + $json.endDate + '. Renew if you would like: '))) + $json.renewalLink + ' Reply STOP to opt out.'}}"
+      },
+      "id": "sms-reminder",
+      "name": "Twilio SMS — Renewal Reminder",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1720,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.ownerEmail}}",
+        "subject": "={{$json.isLapsed ? 'Contract lapsed: ' + $json.contractId : 'Contract ends soon: ' + $json.contractId}}",
+        "html": "=<p>Contract {{$json.contractId}} for {{$json.name}} ({{$json.plan}}) {{$json.isLapsed ? 'ended on ' : 'ends on '}}{{$json.endDate}} and is still marked active.</p><p>Email: {{$json.email}}<br/>Phone: {{$json.phone}}</p><p>Decide whether to call the customer. When the contract is renewed, set status to renewed on the tracker so no more reminders go out.</p>",
+        "options": {}
+      },
+      "id": "email-owner",
+      "name": "Email — Owner Renewal Alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1720,
+        380
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_CONTRACTS_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Contracts"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "contract_id"
+          ],
+          "value": {
+            "contract_id": "={{$('Classify Renewal Reminders').item.json.contractId}}",
+            "renewal_stage": "={{$('Classify Renewal Reminders').item.json.nextStage}}",
+            "last_reminder_at": "={{$now.toISO()}}"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-update",
+      "name": "Sheets — Update Renewal Stage",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2000,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "renewal-reply",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-reply",
+      "name": "Webhook — Customer Reply",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        160,
+        800
+      ],
+      "webhookId": "demo-renewal-reply"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json || {};\nconst body = raw.body && typeof raw.body === 'object' && !Array.isArray(raw.body) ? raw.body : raw;\nconst fromRaw = String(body.From || body.from || body.phone || body.FromNumber || '').trim();\nconst emailField = String(body.email || body.from_email || body.FromEmail || body.sender || '').trim();\nconst emailFromFrom = fromRaw.includes('@') ? fromRaw : '';\nconst phone = emailFromFrom ? '' : fromRaw;\nconst email = (emailField || emailFromFrom).toLowerCase();\nconst text = String(body.Body || body.body || body.Message || body.text || body.reply || '').trim();\nconst STOP_WORDS = new Set(['stop', 'stopall', 'unsubscribe', 'cancel', 'end', 'quit', 'optout', 'opt out', 'remove']);\nconst normalized = text.toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\\s+/g, ' ').trim();\nconst isStop = STOP_WORDS.has(normalized) || /^(stop|unsubscribe)\\b/.test(normalized) || body.unsubscribe === true;\nconst wantsRenewal = !isStop && /\\b(renew|renewal|yes|extend|continue)\\b/.test(normalized);\nreturn [{\n  json: {\n    event: 'renewal_reply',\n    contractId: String(body.contract_id || body.contractId || '').trim(),\n    name: String(body.name || body.customer_name || '').trim(),\n    phone,\n    phoneDigits: phone.replace(/\\D/g, '').slice(-10),\n    email,\n    reply: text,\n    isStop,\n    wantsRenewal,\n    ownerEmail: String(body.owner_email || 'owner@YOURDOMAIN.com').trim(),\n    receivedAt: new Date().toISOString()\n  }\n}];\n"
+      },
+      "id": "parse-reply",
+      "name": "Parse Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_CONTRACTS_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Contracts"
+        },
+        "options": {}
+      },
+      "id": "sheets-read-reply",
+      "name": "Sheets — Read Tracker For Reply",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        680,
+        800
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const reply = $('Parse Reply').first().json;\nconst rows = $input.all().map(i => i.json || {});\nfunction digits(v) { return String(v || '').replace(/\\D/g, '').slice(-10); }\n\nconst candidates = [];\nfor (const row of rows) {\n  const rowId = String(row.contract_id || '').trim();\n  const rowEmail = String(row.email || '').trim().toLowerCase();\n  const rowDigits = digits(row.phone);\n  if (reply.contractId && rowId && reply.contractId === rowId) { candidates.push(row); continue; }\n  if (reply.email && rowEmail && reply.email === rowEmail) { candidates.push(row); continue; }\n  if (reply.phoneDigits && rowDigits && reply.phoneDigits === rowDigits) { candidates.push(row); }\n}\n// Prefer the contract with the latest end date for this customer.\ncandidates.sort((a, b) => String(b.end_date || '').localeCompare(String(a.end_date || '')));\nconst match = candidates[0] || null;\nconst matched = Boolean(match);\nreturn [{\n  json: {\n    ...reply,\n    matched,\n    matchedContractId: matched ? String(match.contract_id || '').trim() : '',\n    matchedName: matched ? String(match.customer_name || match.name || '').trim() : '',\n    matchedPlan: matched ? String(match.plan_name || '').trim() : '',\n    matchedEndDate: matched ? String(match.end_date || '').trim() : '',\n    matchedStatus: matched ? String(match.status || '').trim() : '',\n    shouldOptOut: matched && reply.isStop && Boolean(String(match.contract_id || '').trim()),\n    ownerEmail: (matched && String(match.owner_email || '').trim()) || reply.ownerEmail\n  }\n}];\n"
+      },
+      "id": "match-reply",
+      "name": "Match Reply To Contract",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.ownerEmail}}",
+        "subject": "={{$json.isStop ? 'Customer opted out of renewal reminders' : ($json.wantsRenewal ? 'Customer wants to renew a contract' : 'Customer replied about a contract renewal')}}",
+        "html": "=<p>A customer replied about a contract renewal.</p><p>Contract: {{$json.matchedContractId || $json.contractId}}<br/>Name: {{$json.matchedName || $json.name}}<br/>Phone: {{$json.phone}}<br/>Email: {{$json.email}}<br/>Plan: {{$json.matchedPlan}}<br/>End date: {{$json.matchedEndDate}}<br/>Status: {{$json.matchedStatus}}<br/>Found on sheet: {{$json.matched ? 'yes' : 'no'}}<br/>Mentions renewing: {{$json.wantsRenewal ? 'yes' : 'no'}}<br/>STOP / opt-out: {{$json.isStop ? 'yes' : 'no'}}</p><p>Reply:</p><p>{{$json.reply}}</p>{{$json.shouldOptOut ? '<p>The row was marked opted_out on the sheet.</p>' : ''}}",
+        "options": {}
+      },
+      "id": "email-owner-reply",
+      "name": "Email — Owner Reply Alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1200,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "stop",
+              "leftValue": "={{$json.shouldOptOut}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-stop",
+      "name": "IF STOP Reply And Matched?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_CONTRACTS_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Contracts"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "contract_id"
+          ],
+          "value": {
+            "contract_id": "={{$json.matchedContractId}}",
+            "opted_out": "yes"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-optout",
+      "name": "Sheets — Mark Opted Out",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1720,
+        720
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, event: 'renewal_reply', optedOut: $('Match Reply To Contract').first().json.shouldOptOut } }}",
+        "options": {}
+      },
+      "id": "respond-reply",
+      "name": "Respond to Reply Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1980,
+        800
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule — Daily 8:30 AM": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Read Contracts Tracker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook — New Contract": {
+      "main": [
+        [
+          {
+            "node": "Normalize Contract Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Contract Event": {
+      "main": [
+        [
+          {
+            "node": "IF New Contract Record?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF New Contract Record?": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Log New Contract",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sheets — Read Contracts Tracker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Log New Contract": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Read Contracts Tracker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Read Contracts Tracker": {
+      "main": [
+        [
+          {
+            "node": "Classify Renewal Reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Renewal Reminders": {
+      "main": [
+        [
+          {
+            "node": "IF Has Email?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "IF Has Phone?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "IF Owner Alert Needed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Has Email?": {
+      "main": [
+        [
+          {
+            "node": "Email — Renewal Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "IF Has Phone?": {
+      "main": [
+        [
+          {
+            "node": "Twilio SMS — Renewal Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "IF Owner Alert Needed?": {
+      "main": [
+        [
+          {
+            "node": "Email — Owner Renewal Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Email — Renewal Reminder": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Update Renewal Stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio SMS — Renewal Reminder": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Update Renewal Stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email — Owner Renewal Alert": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Update Renewal Stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook — Customer Reply": {
+      "main": [
+        [
+          {
+            "node": "Parse Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Reply": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Read Tracker For Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Read Tracker For Reply": {
+      "main": [
+        [
+          {
+            "node": "Match Reply To Contract",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match Reply To Contract": {
+      "main": [
+        [
+          {
+            "node": "Email — Owner Reply Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email — Owner Reply Alert": {
+      "main": [
+        [
+          {
+            "node": "IF STOP Reply And Matched?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF STOP Reply And Matched?": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Mark Opted Out",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Reply Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Mark Opted Out": {
+      "main": [
+        [
+          {
+            "node": "Respond to Reply Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/New_York"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "demo-portfolio-basileion"
+  },
+  "pinData": {},
+  "versionId": "1",
+  "tags": [
+    {
+      "name": "portfolio"
+    },
+    {
+      "name": "renewal-reminders"
+    }
+  ]
+}

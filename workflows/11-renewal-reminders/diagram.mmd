@@ -1,0 +1,22 @@
+flowchart LR
+  A[Schedule<br/>Daily 8:30 AM] --> C[Sheets<br/>Read contracts tracker]
+  B[Webhook<br/>New contract] --> L[Sheets<br/>Log new contract]
+  L --> C
+  B -.->|renewal ping| C
+  C --> D[Only active contracts;<br/>skip opted-out and<br/>no email or phone]
+  D --> E{Next unsent<br/>stage?}
+  E -->|30 days before| F[Renewal<br/>notice]
+  E -->|14 days before| G[Renewal<br/>reminder]
+  E -->|3 days before| H[Final<br/>reminder]
+  E -->|After end date| I[Lapsed<br/>renewal note]
+  H --> O[Owner<br/>alert]
+  I --> O
+  F --> K[Sheets<br/>Update stage]
+  G --> K
+  H --> K
+  I --> K
+  O --> K
+  R[Webhook<br/>Customer reply] --> M[Match reply<br/>to contract]
+  M --> S[Owner<br/>reply alert]
+  S --> T{STOP<br/>reply?}
+  T -->|Yes| X[Sheets<br/>Mark opted_out]

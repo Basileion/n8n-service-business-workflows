@@ -1,0 +1,553 @@
+{
+  "name": "Past-Customer Seasonal Maintenance Reminders",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 10,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "schedule",
+      "name": "Schedule — Daily 10:00 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        160,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_CUSTOMER_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Customers"
+        },
+        "options": {}
+      },
+      "id": "sheets-read",
+      "name": "Sheets — Read Past Customers",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        420,
+        220
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const tz = 'America/New_York';\n\n// Configurable service intervals in days. Add or change service types here.\nconst INTERVALS = {\n  hvac: 180,\n  gutters: 180,\n  pest: 90,\n  lawn: 30,\n  chimney: 365\n};\n// Optional per-row interval_days overrides the map.\nconst RECENT_REMINDER_DAYS = 60;\nconst DEFAULT_BOOKING_LINK = 'https://YOURDOMAIN.com/book';\nconst DEFAULT_UNSUBSCRIBE_LINK = 'https://YOURDOMAIN.com/unsubscribe';\n\nconst ALIASES = {\n  hvac: 'hvac', 'hvac tune-up': 'hvac', 'hvac tune up': 'hvac', 'hvac tuneup': 'hvac', 'ac tune-up': 'hvac', 'furnace tune-up': 'hvac', heating: 'hvac',\n  gutters: 'gutters', gutter: 'gutters', 'gutter cleaning': 'gutters',\n  pest: 'pest', 'pest control': 'pest',\n  lawn: 'lawn', 'lawn care': 'lawn', mowing: 'lawn',\n  chimney: 'chimney', 'chimney sweep': 'chimney', 'chimney sweeping': 'chimney'\n};\n\nconst LABELS = {\n  hvac: 'HVAC tune-up',\n  gutters: 'gutter cleaning',\n  pest: 'pest control visit',\n  lawn: 'lawn care visit',\n  chimney: 'chimney sweep'\n};\n\nfunction ymdInTz(date, timeZone) {\n  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);\n}\n\nfunction toYmd(value) {\n  if (value === undefined || value === null || value === '') return null;\n  const s = String(value).trim();\n  const m = s.match(/^(\\d{4}-\\d{2}-\\d{2})$/);\n  if (m) return m[1];\n  const d = new Date(s);\n  if (Number.isNaN(d.getTime())) {\n    const m2 = s.match(/^(\\d{4}-\\d{2}-\\d{2})/);\n    return m2 ? m2[1] : null;\n  }\n  return ymdInTz(d, tz);\n}\n\nfunction dayNumber(ymd) {\n  const [y, m, d] = ymd.split('-').map(Number);\n  return Math.round(Date.UTC(y, m - 1, d) / 86400000);\n}\n\nfunction isOptedOut(value) {\n  const s = String(value ?? '').trim().toLowerCase();\n  return ['yes', 'y', 'true', '1', 'opted_out', 'opted out', 'stop', 'unsubscribed', 'x'].includes(s);\n}\n\nfunction normalizeService(value) {\n  const s = String(value ?? '').trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\\s+/g, ' ');\n  return ALIASES[s] || s;\n}\n\nconst today = ymdInTz(new Date(), tz);\nconst todayNum = dayNumber(today);\nconst out = [];\n\nfor (const item of $input.all()) {\n  const row = item.json || {};\n  const name = String(row.name || row.customer_name || '').trim();\n  const email = String(row.email || row.customer_email || '').trim();\n  const phone = String(row.phone || row.customer_phone || '').trim();\n  const rowCustomerId = String(row.customer_id || '').trim();\n  // customer_id is the key used to update the sheet, so rows without it are skipped.\n  if (!rowCustomerId) continue;\n\n  if (isOptedOut(row.opted_out ?? row.optedOut)) continue;\n\n  const emailOk = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email);\n  const phoneOk = phone.replace(/\\D/g, '').length >= 10;\n  if (!emailOk && !phoneOk) continue;\n\n  const lastReminder = toYmd(row.last_reminder_sent_at || row.lastReminderSentAt);\n  if (lastReminder && todayNum - dayNumber(lastReminder) < RECENT_REMINDER_DAYS) continue;\n\n  const serviceKey = normalizeService(row.service_type || row.service);\n  const override = Number(row.interval_days);\n  const interval = Number.isFinite(override) && override > 0 ? override : INTERVALS[serviceKey];\n  if (!interval) continue;\n\n  const lastService = toYmd(row.last_service_date || row.lastServiceDate);\n  if (!lastService) continue;\n  const daysSinceService = todayNum - dayNumber(lastService);\n  if (daysSinceService < interval) continue;\n\n  const serviceLabel = LABELS[serviceKey] || String(row.service_type || 'maintenance visit').trim();\n  out.push({\n    json: {\n      customerId: rowCustomerId,\n      name: name || 'there',\n      firstName: (name || 'there').split(/\\s+/)[0],\n      email: emailOk ? email : '',\n      phone: phoneOk ? phone : '',\n      hasEmail: emailOk,\n      hasPhone: phoneOk,\n      serviceType: serviceKey,\n      serviceLabel,\n      lastServiceDate: lastService,\n      daysSinceService,\n      intervalDays: interval,\n      bookingLink: String(row.booking_link || DEFAULT_BOOKING_LINK).trim(),\n      unsubscribeLink: String(row.unsubscribe_link || DEFAULT_UNSUBSCRIBE_LINK).trim(),\n      business: String(row.business_name || row.business || 'our team').trim() || 'our team',\n      ownerEmail: String(row.owner_email || 'owner@YOURDOMAIN.com').trim(),\n      today\n    }\n  });\n}\n\nreturn out;\n"
+      },
+      "id": "classify",
+      "name": "Classify Maintenance Reminders",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "has-email",
+              "leftValue": "={{$json.hasEmail}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-email",
+      "name": "IF Has Email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        940,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "has-phone",
+              "leftValue": "={{$json.hasPhone}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-phone",
+      "name": "IF Has Phone?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        940,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.email}}",
+        "subject": "={{'Time for your next ' + $json.serviceLabel + '?'}}",
+        "html": "=<p>Hi {{$json.firstName}},</p><p>It has been a while since your last {{$json.serviceLabel}} with {{$json.business}} ({{$json.lastServiceDate}}). If you would like to get it on the calendar, you can book a time here: <a href=\"{{$json.bookingLink}}\">{{$json.bookingLink}}</a></p><p>{{$json.business}}</p><p style=\"font-size:12px;color:#555\">You are receiving this because you are a past customer. To stop maintenance reminders, reply with UNSUBSCRIBE or use this link: <a href=\"{{$json.unsubscribeLink}}\">unsubscribe</a>.</p>",
+        "options": {}
+      },
+      "id": "email-reminder",
+      "name": "Email — Maintenance Reminder",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1200,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "from": "={{$env.TWILIO_FROM || '+15551234567'}}",
+        "to": "={{$json.phone}}",
+        "message": "={{'Hi ' + $json.firstName + ', it has been a while since your last ' + $json.serviceLabel + ' with ' + $json.business + '. Book a time: ' + $json.bookingLink + ' Reply STOP to opt out.'}}"
+      },
+      "id": "sms-reminder",
+      "name": "Twilio SMS — Maintenance Reminder",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_CUSTOMER_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Customers"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "customer_id"
+          ],
+          "value": {
+            "customer_id": "={{$('Classify Maintenance Reminders').item.json.customerId}}",
+            "last_reminder_sent_at": "={{$now.toISO()}}"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-update",
+      "name": "Sheets — Update Last Reminder",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1480,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "maintenance-reply",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-reply",
+      "name": "Webhook — Customer Reply",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        160,
+        640
+      ],
+      "webhookId": "demo-maintenance-reply"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json || {};\nconst body = raw.body && typeof raw.body === 'object' && !Array.isArray(raw.body) ? raw.body : raw;\nconst fromRaw = String(body.From || body.from || body.phone || body.FromNumber || '').trim();\nconst emailField = String(body.email || body.from_email || body.FromEmail || body.sender || '').trim();\nconst emailFromFrom = fromRaw.includes('@') ? fromRaw : '';\nconst phone = emailFromFrom ? '' : fromRaw;\nconst email = (emailField || emailFromFrom).toLowerCase();\nconst text = String(body.Body || body.body || body.Message || body.text || body.reply || '').trim();\nconst STOP_WORDS = new Set(['stop', 'stopall', 'unsubscribe', 'cancel', 'end', 'quit', 'optout', 'opt out', 'remove']);\nconst normalized = text.toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\\s+/g, ' ').trim();\nconst isStop = STOP_WORDS.has(normalized) || /^(stop|unsubscribe)\\b/.test(normalized) || body.unsubscribe === true;\nreturn [{\n  json: {\n    event: 'maintenance_reply',\n    customerId: String(body.customer_id || '').trim(),\n    name: String(body.name || body.customer_name || '').trim(),\n    phone,\n    phoneDigits: phone.replace(/\\D/g, '').slice(-10),\n    email,\n    reply: text,\n    isStop,\n    ownerEmail: String(body.owner_email || 'owner@YOURDOMAIN.com').trim(),\n    receivedAt: new Date().toISOString()\n  }\n}];\n"
+      },
+      "id": "parse-reply",
+      "name": "Parse Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_CUSTOMER_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Customers"
+        },
+        "options": {}
+      },
+      "id": "sheets-read-reply",
+      "name": "Sheets — Read Customers For Reply",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        680,
+        640
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const reply = $('Parse Reply').first().json;\nconst rows = $input.all().map(i => i.json || {});\n\nfunction digits(v) { return String(v || '').replace(/\\D/g, '').slice(-10); }\n\nlet match = null;\nfor (const row of rows) {\n  const rowId = String(row.customer_id || '').trim();\n  const rowEmail = String(row.email || '').trim().toLowerCase();\n  const rowDigits = digits(row.phone);\n  if (reply.customerId && rowId && reply.customerId === rowId) { match = row; break; }\n  if (reply.email && rowEmail && reply.email === rowEmail) { match = row; break; }\n  if (reply.phoneDigits && rowDigits && reply.phoneDigits === rowDigits) { match = row; break; }\n}\n\nconst matched = Boolean(match);\nconst customerId = matched ? String(match.customer_id || '').trim() : '';\nconst email = matched ? String(match.email || '').trim() : '';\nconst phone = matched ? String(match.phone || '').trim() : '';\nreturn [{\n  json: {\n    ...reply,\n    matched,\n    matchedCustomerId: customerId,\n    matchedEmail: email,\n    matchedPhone: phone,\n    matchedName: matched ? String(match.name || '').trim() : '',\n    matchedServiceType: matched ? String(match.service_type || '').trim() : '',\n    // Only mark opted_out when it is a STOP reply and the customer was found on the sheet.\n    shouldOptOut: matched && reply.isStop,\n    ownerEmail: (matched && String(match.owner_email || '').trim()) || reply.ownerEmail\n  }\n}];\n"
+      },
+      "id": "match-reply",
+      "name": "Match Reply To Customer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.ownerEmail}}",
+        "subject": "={{$json.isStop ? 'Past customer opted out of maintenance reminders' : 'Past customer replied to a maintenance reminder'}}",
+        "html": "=<p>A past customer replied to a maintenance reminder.</p><p>Name: {{$json.matchedName || $json.name}}<br/>Phone: {{$json.phone}}<br/>Email: {{$json.email}}<br/>Service: {{$json.matchedServiceType}}<br/>Found on sheet: {{$json.matched ? 'yes' : 'no'}}<br/>STOP / opt-out: {{$json.isStop ? 'yes' : 'no'}}</p><p>Reply:</p><p>{{$json.reply}}</p>{{$json.shouldOptOut ? '<p>The customer was marked opted_out on the sheet.</p>' : ''}}",
+        "options": {}
+      },
+      "id": "email-owner",
+      "name": "Email — Owner Reply Alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1200,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "stop",
+              "leftValue": "={{$json.shouldOptOut}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-stop",
+      "name": "IF STOP Reply And Matched?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1460,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_CUSTOMER_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Customers"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "customer_id"
+          ],
+          "value": {
+            "customer_id": "={{$json.matchedCustomerId}}",
+            "opted_out": "yes"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-optout",
+      "name": "Sheets — Mark Opted Out",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1720,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, event: 'maintenance_reply', optedOut: $('Match Reply To Customer').first().json.shouldOptOut } }}",
+        "options": {}
+      },
+      "id": "respond-reply",
+      "name": "Respond to Reply Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1980,
+        640
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule — Daily 10:00 AM": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Read Past Customers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Read Past Customers": {
+      "main": [
+        [
+          {
+            "node": "Classify Maintenance Reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Maintenance Reminders": {
+      "main": [
+        [
+          {
+            "node": "IF Has Email?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "IF Has Phone?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Has Email?": {
+      "main": [
+        [
+          {
+            "node": "Email — Maintenance Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "IF Has Phone?": {
+      "main": [
+        [
+          {
+            "node": "Twilio SMS — Maintenance Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Email — Maintenance Reminder": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Update Last Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio SMS — Maintenance Reminder": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Update Last Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook — Customer Reply": {
+      "main": [
+        [
+          {
+            "node": "Parse Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Reply": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Read Customers For Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Read Customers For Reply": {
+      "main": [
+        [
+          {
+            "node": "Match Reply To Customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match Reply To Customer": {
+      "main": [
+        [
+          {
+            "node": "Email — Owner Reply Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email — Owner Reply Alert": {
+      "main": [
+        [
+          {
+            "node": "IF STOP Reply And Matched?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF STOP Reply And Matched?": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Mark Opted Out",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Reply Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Mark Opted Out": {
+      "main": [
+        [
+          {
+            "node": "Respond to Reply Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/New_York"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "demo-portfolio-basileion"
+  },
+  "pinData": {},
+  "versionId": "1",
+  "tags": [
+    {
+      "name": "portfolio"
+    },
+    {
+      "name": "maintenance-reminders"
+    }
+  ]
+}

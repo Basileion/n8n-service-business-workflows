@@ -1,0 +1,12 @@
+flowchart LR
+  A[Schedule<br/>Daily 10:00 AM] --> B[Sheets<br/>Read past customers]
+  B --> C[Skip opted-out,<br/>no email or phone,<br/>reminded in last 60 days]
+  C --> D{Service interval<br/>passed?}
+  D -->|Yes| E[Email reminder<br/>+ unsubscribe line]
+  D -->|Yes| F[SMS reminder<br/>+ reply STOP]
+  E --> G[Sheets<br/>Update last_reminder_sent_at]
+  F --> G
+  R[Webhook<br/>Customer reply] --> P[Match reply<br/>to customer]
+  P --> O[Owner<br/>reply alert]
+  O --> S{STOP<br/>reply?}
+  S -->|Yes| X[Sheets<br/>Mark opted_out]

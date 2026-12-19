@@ -1,0 +1,653 @@
+{
+  "name": "Appointment Reminders \u2014 24h + 2h SMS/Email + Reply Path",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "triggerOn": "eventCreated",
+        "calendarId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "primary",
+          "cachedResultName": "Primary"
+        },
+        "options": {}
+      },
+      "id": "cal-trigger",
+      "name": "Google Calendar \u2014 Event Created",
+      "type": "n8n-nodes-base.googleCalendarTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        200,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "appointment-booked",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "webhook-book",
+      "name": "Webhook \u2014 Book Appointment",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        200,
+        420
+      ],
+      "webhookId": "demo-appointment-booked"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json;\n\n// Google Calendar event shape or a booking webhook payload\nconst start = raw.start?.dateTime || raw.start?.date || raw.appointment_at || raw.appointmentAt || raw.startTime;\nconst appointmentAt = start ? new Date(start) : null;\nif (!appointmentAt || Number.isNaN(appointmentAt.getTime())) {\n  throw new Error('Missing or invalid appointment start time. Pass appointment_at (ISO) or a Google Calendar event.');\n}\n\nconst attendees = Array.isArray(raw.attendees) ? raw.attendees : [];\nconst attendeeEmail = attendees.find(a => a.email && !a.organizer)?.email || attendees[0]?.email;\n\nconst name = raw.name\n  || raw.attendee_name\n  || attendees.find(a => a.displayName)?.displayName\n  || (raw.summary || '').replace(/^Appointment with\\s+/i, '')\n  || 'there';\n\nconst email = raw.email || attendeeEmail || '';\nconst phone = String(raw.phone || raw.phone_number || raw.From || '').trim();\nconst location = raw.location || raw.hangoutLink || '';\nconst business = raw.business_name || raw.business || 'our shop';\nconst summary = raw.summary || raw.title || 'your appointment';\n\nconst reminder24At = new Date(appointmentAt.getTime() - 24 * 60 * 60 * 1000);\nconst reminder2At = new Date(appointmentAt.getTime() - 2 * 60 * 60 * 1000);\nconst now = Date.now();\n\nreturn [{\n  json: {\n    event: 'appointment_booked',\n    name,\n    email,\n    phone,\n    location,\n    business,\n    summary,\n    appointmentAt: appointmentAt.toISOString(),\n    reminder24At: (reminder24At.getTime() < now ? new Date(now + 1000) : reminder24At).toISOString(),\n    reminder2At: (reminder2At.getTime() < now ? new Date(now + 2000) : reminder2At).toISOString(),\n    rescheduleUrl: raw.reschedule_url || raw.rescheduleUrl || 'https://YOURDOMAIN.com/reschedule',\n    whenLabel: appointmentAt.toUTCString()\n  }\n}];\n"
+      },
+      "id": "normalize-appt",
+      "name": "Normalize Appointment",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "specificTime",
+        "dateTime": "={{$json.reminder24At}}"
+      },
+      "id": "wait-24h",
+      "name": "Wait Until 24h Before",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        680,
+        320
+      ],
+      "webhookId": "demo-wait-24h"
+    },
+    {
+      "parameters": {
+        "from": "={{$env.TWILIO_FROM || '+15551234567'}}",
+        "to": "={{$json.phone}}",
+        "message": "={{'Hi ' + $json.name + ', reminder: ' + $json.summary + ' at ' + $json.business + ' on ' + $json.whenLabel + ($json.location ? (' at ' + $json.location) : '') + '. Reply C to confirm or R to reschedule. Reply STOP to opt out.'}}"
+      },
+      "id": "sms-24h",
+      "name": "Twilio SMS \u2014 24h Reminder",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        900,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.email}}",
+        "subject": "={{'Reminder: ' + $json.summary + ' in 24 hours'}}",
+        "html": "=<p>Hi {{$json.name}},</p><p>This is a reminder that <strong>{{$json.summary}}</strong> at {{$json.business}} is coming up in about 24 hours.</p><p>When: {{$json.whenLabel}}<br/>Location: {{$json.location}}</p><p>Reply C to the reminder text to confirm, or R to reschedule. You can also use {{$json.rescheduleUrl}}.</p><p>If you got this email by mistake, you can ignore it.</p>",
+        "options": {}
+      },
+      "id": "email-24h",
+      "name": "Email \u2014 24h Reminder",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1120,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "specificTime",
+        "dateTime": "={{$json.reminder2At}}"
+      },
+      "id": "wait-2h",
+      "name": "Wait Until 2h Before",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1340,
+        320
+      ],
+      "webhookId": "demo-wait-2h"
+    },
+    {
+      "parameters": {
+        "from": "={{$env.TWILIO_FROM || '+15551234567'}}",
+        "to": "={{$json.phone}}",
+        "message": "={{'Hi ' + $json.name + ', see you in about 2 hours for ' + $json.summary + ' at ' + $json.business + '. Reply C to confirm or R to reschedule. Reply STOP to opt out.'}}"
+      },
+      "id": "sms-2h",
+      "name": "Twilio SMS \u2014 2h Reminder",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1560,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.email}}",
+        "subject": "={{'See you soon: ' + $json.summary + ' in 2 hours'}}",
+        "html": "=<p>Hi {{$json.name}},</p><p><strong>{{$json.summary}}</strong> at {{$json.business}} is in about two hours.</p><p>When: {{$json.whenLabel}}<br/>Location: {{$json.location}}</p><p>Reply C to confirm or R to reschedule, or use {{$json.rescheduleUrl}}.</p>",
+        "options": {}
+      },
+      "id": "email-2h",
+      "name": "Email \u2014 2h Reminder",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1780,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_CRM_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Reminders"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "phone": "={{$json.phone}}",
+            "name": "={{$json.name}}",
+            "email": "={{$json.email}}",
+            "event": "={{$json.event}}",
+            "appointment_at": "={{$json.appointmentAt}}",
+            "channel": "sms+email",
+            "message_preview": "={{'24h and 2h reminders queued/sent'}}",
+            "reply": "",
+            "sent_at": "={{$now.toISO()}}"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-log",
+      "name": "Sheets \u2014 Log Reminders",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2000,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "appointment-reply",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-reply",
+      "name": "Webhook \u2014 SMS Reply",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        200,
+        700
+      ],
+      "webhookId": "demo-appointment-reply"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json;\nconst phone = String(raw.From || raw.phone || raw.FromNumber || '').trim();\nconst body = String(raw.Body || raw.body || raw.Message || raw.text || '').trim().toUpperCase();\nlet reply = 'other';\nif (/^(C|CONFIRM|YES|Y|1)\\b/.test(body)) reply = 'confirm';\nelse if (/^(R|RESCHEDULE|REBOOK)\\b/.test(body)) reply = 'reschedule';\nelse if (/^(STOP|UNSUBSCRIBE|CANCEL)\\b/.test(body)) reply = 'stop';\nreturn [{ json: { event: 'appointment_reply', phone, email: raw.email || '', name: raw.name || '', body, reply, appointmentAt: raw.appointment_at || raw.appointmentAt || '' } }];\n"
+      },
+      "id": "parse-reply",
+      "name": "Parse Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        700
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{$json.reply}}",
+                    "rightValue": "confirm",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "confirm"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{$json.reply}}",
+                    "rightValue": "reschedule",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "reschedule"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": false,
+                  "leftValue": "",
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{$json.reply}}",
+                    "rightValue": "stop",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "stop"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "switch-reply",
+      "name": "Switch Reply",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        680,
+        700
+      ]
+    },
+    {
+      "parameters": {
+        "from": "={{$env.TWILIO_FROM || '+15551234567'}}",
+        "to": "={{$json.phone}}",
+        "message": "Thanks \u2014 you're confirmed. See you at your appointment. Reply STOP to opt out."
+      },
+      "id": "sms-confirm",
+      "name": "Twilio SMS \u2014 Confirm Ack",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        940,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "from": "={{$env.TWILIO_FROM || '+15551234567'}}",
+        "to": "={{$json.phone}}",
+        "message": "={{'No problem. Use this link to reschedule: ' + ($json.rescheduleUrl || 'https://YOURDOMAIN.com/reschedule') + ' Reply STOP to opt out.'}}"
+      },
+      "id": "sms-reschedule",
+      "name": "Twilio SMS \u2014 Reschedule Link",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        940,
+        700
+      ]
+    },
+    {
+      "parameters": {
+        "from": "={{$env.TWILIO_FROM || '+15551234567'}}",
+        "to": "={{$json.phone}}",
+        "message": "You're unsubscribed from appointment reminder texts. You will not get more reminder SMS from this workflow."
+      },
+      "id": "sms-stop",
+      "name": "Twilio SMS \u2014 Opt Out",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        940,
+        840
+      ]
+    },
+    {
+      "parameters": {
+        "from": "={{$env.TWILIO_FROM || '+15551234567'}}",
+        "to": "={{$json.phone}}",
+        "message": "Reply C to confirm your appointment, R to reschedule, or STOP to opt out."
+      },
+      "id": "sms-help",
+      "name": "Twilio SMS \u2014 Help Text",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        940,
+        980
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_CRM_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Reminders"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "phone": "={{$json.phone}}",
+            "name": "={{$json.name}}",
+            "email": "={{$json.email}}",
+            "event": "={{$json.event}}",
+            "appointment_at": "={{$json.appointmentAt}}",
+            "channel": "sms-reply",
+            "message_preview": "={{$json.body}}",
+            "reply": "={{$json.reply}}",
+            "sent_at": "={{$now.toISO()}}"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-reply",
+      "name": "Sheets \u2014 Log Reply",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1200,
+        760
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{JSON.stringify({ ok: true, event: $json.event, phone: $json.phone, reply: $json.reply })}}",
+        "options": {}
+      },
+      "id": "respond-reply",
+      "name": "Respond to Reply Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1440,
+        760
+      ]
+    }
+  ],
+  "connections": {
+    "Google Calendar \u2014 Event Created": {
+      "main": [
+        [
+          {
+            "node": "Normalize Appointment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook \u2014 Book Appointment": {
+      "main": [
+        [
+          {
+            "node": "Normalize Appointment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Appointment": {
+      "main": [
+        [
+          {
+            "node": "Wait Until 24h Before",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait Until 24h Before": {
+      "main": [
+        [
+          {
+            "node": "Twilio SMS \u2014 24h Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio SMS \u2014 24h Reminder": {
+      "main": [
+        [
+          {
+            "node": "Email \u2014 24h Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email \u2014 24h Reminder": {
+      "main": [
+        [
+          {
+            "node": "Wait Until 2h Before",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait Until 2h Before": {
+      "main": [
+        [
+          {
+            "node": "Twilio SMS \u2014 2h Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio SMS \u2014 2h Reminder": {
+      "main": [
+        [
+          {
+            "node": "Email \u2014 2h Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email \u2014 2h Reminder": {
+      "main": [
+        [
+          {
+            "node": "Sheets \u2014 Log Reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook \u2014 SMS Reply": {
+      "main": [
+        [
+          {
+            "node": "Parse Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Reply": {
+      "main": [
+        [
+          {
+            "node": "Switch Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch Reply": {
+      "main": [
+        [
+          {
+            "node": "Twilio SMS \u2014 Confirm Ack",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Twilio SMS \u2014 Reschedule Link",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Twilio SMS \u2014 Opt Out",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Twilio SMS \u2014 Help Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio SMS \u2014 Confirm Ack": {
+      "main": [
+        [
+          {
+            "node": "Sheets \u2014 Log Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio SMS \u2014 Reschedule Link": {
+      "main": [
+        [
+          {
+            "node": "Sheets \u2014 Log Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio SMS \u2014 Opt Out": {
+      "main": [
+        [
+          {
+            "node": "Sheets \u2014 Log Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio SMS \u2014 Help Text": {
+      "main": [
+        [
+          {
+            "node": "Sheets \u2014 Log Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets \u2014 Log Reply": {
+      "main": [
+        [
+          {
+            "node": "Respond to Reply Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "demo-portfolio-basileion"
+  },
+  "pinData": {},
+  "versionId": 1,
+  "tags": [
+    {
+      "name": "portfolio"
+    },
+    {
+      "name": "appointments"
+    },
+    {
+      "name": "sms"
+    }
+  ]
+}

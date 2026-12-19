@@ -1,0 +1,10 @@
+flowchart LR
+  A[Webhook<br/>New Lead] --> B[Normalize<br/>Fields]
+  B --> C[AI Qualify<br/>Score 1-10]
+  C --> D[Parse Score<br/>+ Tier]
+  D --> E[Google Sheets<br/>Log Lead]
+  E --> F{Hot?}
+  F -->|Yes| G[Email<br/>Hot Follow-up]
+  F -->|No| H[Email<br/>Warm/Cold Ack]
+  G --> I[Respond<br/>ok + tier]
+  H --> I

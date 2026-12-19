@@ -1,0 +1,27 @@
+# OS / editor junk
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.idea/
+.vscode/
+
+# Temp / backup files
+*.tmp
+*.bak
+*.log
+*.orig
+
+# Local env and secrets (never commit)
+.env
+.env.*
+*.pem
+*.key
+
+# Node / Python caches (if you add tests locally)
+node_modules/
+__pycache__/
+*.pyc
+
+# Archives
+*.zip

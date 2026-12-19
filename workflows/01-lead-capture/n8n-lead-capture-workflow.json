@@ -1,0 +1,208 @@
+{
+  "name": "AI Lead Capture + Qualify → Sheets + Email Follow-up",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-capture",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook — New Lead",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "demo-lead-capture"
+    },
+    {
+      "parameters": {
+        "jsCode": "const b = $input.first().json.body || $input.first().json;\nconst email = (b.email || '').toString().trim().toLowerCase();\nconst name = (b.name || b.full_name || 'there').toString().trim();\nconst company = (b.company || '').toString().trim();\nconst message = (b.message || b.notes || '').toString().trim();\nconst source = (b.source || 'website').toString().trim();\nif (!email || !email.includes('@')) {\n  throw new Error('Valid email required');\n}\nreturn [{ json: { email, name, company, message, source, receivedAt: new Date().toISOString() } }];"
+      },
+      "id": "normalize",
+      "name": "Normalize Lead Fields",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "gpt-4o-mini"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "You are a B2B lead qualifier for an AI automation agency. Score the lead 1-10 (fit for n8n/Make/GoHighLevel DFY work). Reply ONLY with JSON: {\"score\":number,\"tier\":\"hot|warm|cold\",\"summary\":string,\"next_action\":string,\"talking_points\":string[]}"
+            },
+            {
+              "content": "=Lead name: {{$json.name}}\nEmail: {{$json.email}}\nCompany: {{$json.company}}\nSource: {{$json.source}}\nMessage: {{$json.message}}"
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.2
+        }
+      },
+      "id": "ai-qualify",
+      "name": "AI Qualify Lead",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [680, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const lead = $('Normalize Lead Fields').first().json;\nlet raw = $input.first().json.message?.content || $input.first().json.text || $input.first().json;\nif (typeof raw === 'object' && raw.message) raw = raw.message.content || raw.message;\nif (typeof raw !== 'string') raw = JSON.stringify(raw);\nlet q;\ntry {\n  const m = raw.match(/\\{[\\s\\S]*\\}/);\n  q = JSON.parse(m ? m[0] : raw);\n} catch (e) {\n  q = { score: 5, tier: 'warm', summary: raw.slice(0, 200), next_action: 'Manual review', talking_points: [] };\n}\nconst score = Number(q.score) || 5;\nconst tier = (q.tier || (score >= 8 ? 'hot' : score >= 5 ? 'warm' : 'cold')).toLowerCase();\nreturn [{ json: { ...lead, score, tier, summary: q.summary || '', next_action: q.next_action || '', talking_points: q.talking_points || [], qualifiedAt: new Date().toISOString() } }];"
+      },
+      "id": "parse-score",
+      "name": "Parse Score + Tier",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "email": "={{$json.email}}",
+            "name": "={{$json.name}}",
+            "company": "={{$json.company}}",
+            "source": "={{$json.source}}",
+            "score": "={{$json.score}}",
+            "tier": "={{$json.tier}}",
+            "summary": "={{$json.summary}}",
+            "next_action": "={{$json.next_action}}",
+            "message": "={{$json.message}}",
+            "received_at": "={{$json.receivedAt}}"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets",
+      "name": "Google Sheets — Log Lead",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1120, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "hot-check",
+              "leftValue": "={{$json.tier}}",
+              "rightValue": "hot",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "if-hot",
+      "name": "IF Hot Lead?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1340, 300]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$('Parse Score + Tier').item.json.email}}",
+        "subject": "={{'Quick idea for ' + ($('Parse Score + Tier').item.json.company || $('Parse Score + Tier').item.json.name)}}",
+        "html": "=<p>Hi {{$('Parse Score + Tier').item.json.name}},</p><p>Thanks for reaching out. Based on what you shared, here's a fast take:</p><p><em>{{$('Parse Score + Tier').item.json.summary}}</em></p><p>Suggested next step: {{$('Parse Score + Tier').item.json.next_action}}</p><p>I can usually map a working capture → qualify → CRM follow-up in a few days. Want a 15-min walkthrough of a similar build?</p><p>— Kurt</p>",
+        "options": {}
+      },
+      "id": "email-hot",
+      "name": "Email — Hot Follow-up",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1560, 200]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$('Parse Score + Tier').item.json.email}}",
+        "subject": "Thanks — got your note",
+        "html": "=<p>Hi {{$('Parse Score + Tier').item.json.name}},</p><p>Thanks for the details. I've logged your request and will follow up with a short plan within one business day.</p><p>— Kurt</p>",
+        "options": {}
+      },
+      "id": "email-warm",
+      "name": "Email — Warm/Cold Ack",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1560, 400]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, tier: $('Parse Score + Tier').item.json.tier, score: $('Parse Score + Tier').item.json.score }) }}",
+        "options": {}
+      },
+      "id": "respond",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1780, 300]
+    }
+  ],
+  "connections": {
+    "Webhook — New Lead": {
+      "main": [[{ "node": "Normalize Lead Fields", "type": "main", "index": 0 }]]
+    },
+    "Normalize Lead Fields": {
+      "main": [[{ "node": "AI Qualify Lead", "type": "main", "index": 0 }]]
+    },
+    "AI Qualify Lead": {
+      "main": [[{ "node": "Parse Score + Tier", "type": "main", "index": 0 }]]
+    },
+    "Parse Score + Tier": {
+      "main": [[{ "node": "Google Sheets — Log Lead", "type": "main", "index": 0 }]]
+    },
+    "Google Sheets — Log Lead": {
+      "main": [[{ "node": "IF Hot Lead?", "type": "main", "index": 0 }]]
+    },
+    "IF Hot Lead?": {
+      "main": [
+        [{ "node": "Email — Hot Follow-up", "type": "main", "index": 0 }],
+        [{ "node": "Email — Warm/Cold Ack", "type": "main", "index": 0 }]
+      ]
+    },
+    "Email — Hot Follow-up": {
+      "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]]
+    },
+    "Email — Warm/Cold Ack": {
+      "main": [[{ "node": "Respond to Webhook", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "demo-portfolio-basileion"
+  },
+  "pinData": {},
+  "versionId": "1",
+  "tags": [
+    { "name": "portfolio" },
+    { "name": "lead-gen" },
+    { "name": "ai" }
+  ]
+}
