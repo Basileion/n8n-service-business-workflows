@@ -1,6 +1,6 @@
 # Free n8n Workflows for Local Service Businesses
 
-Eleven import-ready [n8n](https://n8n.io) workflow demos for local service businesses: lead capture, inbox triage, missed-call text-back, appointment reminders, review requests, invoice and quote follow-up, maintenance reminders, no-show rebooking, client onboarding, and renewal reminders.
+Twelve import-ready [n8n](https://n8n.io) workflow demos for local service businesses: lead capture, inbox triage, missed-call text-back, appointment reminders, review requests, invoice and quote follow-up, maintenance reminders, no-show rebooking, client onboarding, renewal reminders, and customer referral requests.
 
 > **These are demo builds, not client results.** They are portfolio demos. They do not include performance metrics, testimonials, or client names. You need your own n8n instance and API credentials.
 
@@ -8,7 +8,7 @@ Eleven import-ready [n8n](https://n8n.io) workflow demos for local service busin
 - Step-by-step import guide: https://agency-n8n-workflows.pages.dev/guides/import-n8n-workflows/
 - Fixed-price deployment: https://agency-n8n-workflows.pages.dev/services/
 
-## The 11 workflows
+## The 12 workflows
 
 | # | Workflow | Folder | JSON | Live demo page | Nodes | What it does |
 |---|----------|--------|------|----------------|-------|--------------|
@@ -23,6 +23,7 @@ Eleven import-ready [n8n](https://n8n.io) workflow demos for local service busin
 | 09 | No-show follow-up and rebooking | [workflows/09-no-show-rebooking/](workflows/09-no-show-rebooking/) | [JSON](workflows/09-no-show-rebooking/n8n-no-show-rebooking-workflow.json) | [no-show-rebooking](https://agency-n8n-workflows.pages.dev/workflows/no-show-rebooking/) | 22 | Daily 11:00 AM check of the no-show tracker; sends a rebooking message the same day and check-ins on day 2 and day 5, alerts the owner on the final stage and on replies, and honors STOP. |
 | 10 | New client onboarding | [workflows/10-client-onboarding/](workflows/10-client-onboarding/) | [JSON](workflows/10-client-onboarding/n8n-client-onboarding-workflow.json) | [client-onboarding](https://agency-n8n-workflows.pages.dev/workflows/client-onboarding/) | 22 | Daily 9:00 AM check of newly signed clients; sends a welcome with the intake form, an intake reminder or kickoff scheduling message, and a day-10 check-in with an owner alert. Honors STOP. |
 | 11 | Contract and warranty renewal reminders | [workflows/11-renewal-reminders/](workflows/11-renewal-reminders/) | [JSON](workflows/11-renewal-reminders/n8n-renewal-reminders-workflow.json) | [renewal-reminders](https://agency-n8n-workflows.pages.dev/workflows/renewal-reminders/) | 22 | Daily 8:30 AM check of active contracts; sends renewal reminders 30, 14, and 3 days before the end date plus one lapsed note within 30 days after, with owner alerts and STOP handling. |
+| 12 | Customer referral requests and referral tracker | [workflows/12-referral-requests/](workflows/12-referral-requests/) | [JSON](workflows/12-referral-requests/n8n-referral-requests-workflow.json) | [referral-requests](https://agency-n8n-workflows.pages.dev/workflows/referral-requests/) | 21 | Daily 12:00 PM check of completed jobs; sends one referral request with a personal referral link at least 3 days after the job, at most once per customer every 90 days, logs submitted referrals to a tracker with the reward pending, and alerts the owner on new referrals and replies. Honors STOP. No review gating. |
 
 Each folder contains the n8n JSON, a diagram PNG, the Mermaid source (`diagram.mmd`), and a README with setup notes.
 
@@ -48,6 +49,7 @@ flowchart LR
     RR["05 Review requests<br/>post-job"]
     MR["08 Maintenance reminders<br/>past customers"]
     RN["11 Renewal reminders<br/>30, 14, 3 days before"]
+    RF["12 Referral requests<br/>3+ days after job"]
   end
   LC --> QF
   IT --> QF
@@ -60,6 +62,7 @@ flowchart LR
   IF --> RR
   RR --> MR
   MR --> RN
+  RR --> RF
 ~~~
 
 Per-workflow diagrams: each folder has a Mermaid flowchart in its README and a `diagram.png`.
@@ -87,7 +90,7 @@ You must have consent to send SMS or marketing email. Keep opt-out language, suc
 | 03 Missed-call text-back | Twilio, a chat model, and Google Sheets |
 | 04 Appointment reminders | Google Calendar, Twilio, email (SMTP or Gmail), and Google Sheets |
 | 05 Review requests | Google Sheets, Twilio, and email (SMTP or Gmail) |
-| 06–11 Invoice, quote, maintenance, no-show, onboarding, renewal | Google Sheets, email (SMTP or Gmail), and Twilio if you send SMS |
+| 06–12 Invoice, quote, maintenance, no-show, onboarding, renewal, referral | Google Sheets, email (SMTP or Gmail), and Twilio if you send SMS |
 
 ## Want it deployed for you? Fixed-price packages
 

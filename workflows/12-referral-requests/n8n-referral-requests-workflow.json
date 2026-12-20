@@ -1,0 +1,720 @@
+{
+  "name": "Customer Referral Requests and Referral Tracker",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 12,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "schedule",
+      "name": "Schedule — Daily 12:00 PM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        160,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_REFERRAL_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Jobs"
+        },
+        "options": {}
+      },
+      "id": "sheets-read",
+      "name": "Sheets — Read Completed Jobs",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        420,
+        180
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const tz = 'America/New_York';\n\n// Days after job_completed_at before the referral request goes out.\nconst REQUEST_AFTER_DAYS = 3;\n// Do not send another referral request to the same customer within this many days.\nconst MIN_DAYS_BETWEEN_REQUESTS = 90;\nconst DONE_STATUSES = new Set(['completed', 'complete', 'done', 'finished', 'paid', '']);\nconst SKIP_STATUSES = new Set(['cancelled', 'canceled', 'disputed', 'refunded', 'in_progress', 'scheduled', 'open']);\n\nfunction ymdInTz(date, timeZone) {\n  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);\n}\nfunction toYmd(value) {\n  if (value === undefined || value === null || value === '') return null;\n  const s = String(value).trim();\n  const m = s.match(/^(\\d{4}-\\d{2}-\\d{2})$/);\n  if (m) return m[1];\n  const d = new Date(s);\n  if (Number.isNaN(d.getTime())) {\n    const m2 = s.match(/^(\\d{4}-\\d{2}-\\d{2})/);\n    return m2 ? m2[1] : null;\n  }\n  return ymdInTz(d, tz);\n}\nfunction dayNumber(ymd) {\n  const [y, m, d] = ymd.split('-').map(Number);\n  return Math.round(Date.UTC(y, m - 1, d) / 86400000);\n}\nfunction isTruthy(value) {\n  const s = String(value ?? '').trim().toLowerCase();\n  return ['yes', 'y', 'true', '1', 'opted_out', 'opted out', 'stop', 'unsubscribed', 'x'].includes(s);\n}\nconst norm = (v) => String(v ?? '').trim().toLowerCase().replace(/[\\s-]+/g, '_');\n\nfunction referralCode(row, customerId) {\n  const existing = String(row.referral_code || '').trim();\n  if (existing) return existing;\n  // Stable code derived from customer_id, so the same customer always gets the same code.\n  let h = 5381;\n  for (const ch of String(customerId)) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0;\n  return 'REF-' + h.toString(36).toUpperCase().padStart(6, '0').slice(-6);\n}\n\nconst today = ymdInTz(new Date(), tz);\nconst todayNum = dayNumber(today);\nconst rows = $input.all().map(i => i.json || {});\n\n// Most recent referral request per customer (by customer_id, email, or phone), across all of that customer's jobs.\nconst lastRequestByKey = new Map();\nfunction keysFor(row) {\n  const keys = [];\n  const id = String(row.customer_id || '').trim();\n  const email = String(row.email || '').trim().toLowerCase();\n  const digits = String(row.phone || '').replace(/\\D/g, '').slice(-10);\n  if (id) keys.push('id:' + id);\n  if (email) keys.push('email:' + email);\n  if (digits.length === 10) keys.push('phone:' + digits);\n  return keys;\n}\nfor (const row of rows) {\n  const sent = toYmd(row.referral_requested_at);\n  if (!sent) continue;\n  for (const k of keysFor(row)) {\n    const prev = lastRequestByKey.get(k);\n    if (!prev || dayNumber(sent) > dayNumber(prev)) lastRequestByKey.set(k, sent);\n  }\n}\n\nconst out = [];\nconst requestedThisRun = new Set();\n\nfor (const row of rows) {\n  const jobId = String(row.job_id || '').trim();\n  const customerId = String(row.customer_id || '').trim();\n  if (!jobId || !customerId) continue;\n\n  const status = norm(row.job_status);\n  if (SKIP_STATUSES.has(status) || !DONE_STATUSES.has(status)) continue;\n  if (isTruthy(row.opted_out)) continue;\n  if (isTruthy(row.do_not_ask_referrals)) continue;\n  if (toYmd(row.referral_requested_at)) continue; // this job already got a request\n\n  const email = String(row.email || '').trim();\n  const phone = String(row.phone || '').trim();\n  const emailOk = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email);\n  const phoneOk = phone.replace(/\\D/g, '').length >= 10;\n  if (!emailOk && !phoneOk) continue;\n\n  const done = toYmd(row.job_completed_at);\n  if (!done) continue;\n  const daysSinceJob = todayNum - dayNumber(done);\n  if (daysSinceJob < REQUEST_AFTER_DAYS) continue;\n\n  const keys = keysFor(row);\n  let recent = false;\n  for (const k of keys) {\n    const last = lastRequestByKey.get(k);\n    if (last && todayNum - dayNumber(last) < MIN_DAYS_BETWEEN_REQUESTS) recent = true;\n    if (requestedThisRun.has(k)) recent = true;\n  }\n  if (recent) continue;\n  for (const k of keys) requestedThisRun.add(k);\n\n  const name = String(row.customer_name || row.name || '').trim();\n  const code = referralCode(row, customerId);\n  const base = String(row.referral_link_base || 'https://YOURDOMAIN.com/refer').trim().replace(/\\/$/, '');\n  out.push({\n    json: {\n      jobId,\n      customerId,\n      name: name || 'there',\n      firstName: (name || 'there').split(/\\s+/)[0],\n      email: emailOk ? email : '',\n      phone: phoneOk ? phone : '',\n      hasEmail: emailOk,\n      hasPhone: phoneOk,\n      service: String(row.service || 'your recent service').trim() || 'your recent service',\n      jobCompletedAt: done,\n      daysSinceJob,\n      referralCode: code,\n      referralLink: base + '?ref=' + encodeURIComponent(code),\n      rewardNote: String(row.reward_note || '').trim(),\n      business: String(row.business_name || 'our team').trim() || 'our team',\n      ownerEmail: String(row.owner_email || 'owner@YOURDOMAIN.com').trim(),\n      today\n    }\n  });\n}\n\nreturn out;\n"
+      },
+      "id": "classify",
+      "name": "Classify Referral Requests",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "has-email",
+              "leftValue": "={{$json.hasEmail}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-email",
+      "name": "IF Has Email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        940,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "has-phone",
+              "leftValue": "={{$json.hasPhone}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-phone",
+      "name": "IF Has Phone?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        940,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.email}}",
+        "subject": "={{'Know someone who could use ' + $json.business + '?'}}",
+        "html": "=<p>Hi {{$json.firstName}},</p><p>Thank you for choosing {{$json.business}} for {{$json.service}}. If you know someone who could use our help, you can share your referral link: <a href=\"{{$json.referralLink}}\">{{$json.referralLink}}</a></p><p>Your referral code is <strong>{{$json.referralCode}}</strong>.</p>{{$json.rewardNote ? '<p>' + $json.rewardNote + '</p>' : ''}}<p>{{$json.business}}</p><p style=\"font-size:12px;color:#555\">To stop referral messages, reply with UNSUBSCRIBE.</p>",
+        "options": {}
+      },
+      "id": "email-request",
+      "name": "Email — Referral Request",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1200,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "from": "={{$env.TWILIO_FROM || '+15551234567'}}",
+        "to": "={{$json.phone}}",
+        "message": "={{'Hi ' + $json.firstName + ', thanks for choosing ' + $json.business + '. Know someone who could use our help? Share your referral link: ' + $json.referralLink + ($json.rewardNote ? ' ' + $json.rewardNote : '') + ' Reply STOP to opt out.'}}"
+      },
+      "id": "sms-request",
+      "name": "Twilio SMS — Referral Request",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1200,
+        280
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_REFERRAL_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Jobs"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "job_id"
+          ],
+          "value": {
+            "job_id": "={{$('Classify Referral Requests').item.json.jobId}}",
+            "referral_requested_at": "={{$now.toISO()}}",
+            "referral_code": "={{$('Classify Referral Requests').item.json.referralCode}}"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-update",
+      "name": "Sheets — Update Referral Requested",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1480,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "referral-submitted",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "webhook-referral",
+      "name": "Webhook — Referral Submitted",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        160,
+        520
+      ],
+      "webhookId": "demo-referral-submitted"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json || {};\nconst body = raw.body && typeof raw.body === 'object' && !Array.isArray(raw.body) ? raw.body : raw;\nconst r = body.referral && typeof body.referral === 'object' ? body.referral : body;\nconst code = String(r.referral_code || r.ref || r.code || '').trim().toUpperCase();\nconst name = String(r.referred_name || r.name || '').trim();\nconst email = String(r.referred_email || r.email || '').trim();\nconst phone = String(r.referred_phone || r.phone || '').trim();\nconst hasReferredContact = Boolean(name || email || phone);\nreturn [{\n  json: {\n    isValidReferral: Boolean(code) && hasReferredContact,\n    referral_id: String(r.referral_id || '').trim() || ('R-' + Date.now()),\n    referral_code: code,\n    referrer_customer_id: String(r.referrer_customer_id || '').trim(),\n    referred_name: name,\n    referred_email: email,\n    referred_phone: phone,\n    service: String(r.service || '').trim(),\n    notes: String(r.notes || r.message || '').trim(),\n    received_at: new Date().toISOString(),\n    status: 'new',\n    reward_status: 'pending',\n    reward_note: String(r.reward_note || '').trim(),\n    owner_email: String(r.owner_email || 'owner@YOURDOMAIN.com').trim()\n  }\n}];\n"
+      },
+      "id": "parse-referral",
+      "name": "Parse Referral",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "valid-referral",
+              "leftValue": "={{$json.isValidReferral}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-valid",
+      "name": "IF Valid Referral?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_REFERRAL_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Referrals"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "referral_id": "={{$json.referral_id}}",
+            "referral_code": "={{$json.referral_code}}",
+            "referrer_customer_id": "={{$json.referrer_customer_id}}",
+            "referred_name": "={{$json.referred_name}}",
+            "referred_email": "={{$json.referred_email}}",
+            "referred_phone": "={{$json.referred_phone}}",
+            "service": "={{$json.service}}",
+            "notes": "={{$json.notes}}",
+            "received_at": "={{$json.received_at}}",
+            "status": "={{$json.status}}",
+            "reward_status": "={{$json.reward_status}}",
+            "reward_note": "={{$json.reward_note}}"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-log-referral",
+      "name": "Sheets — Log Referral",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        940,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.owner_email}}",
+        "subject": "={{'New referral received: ' + $json.referral_id}}",
+        "html": "=<p>A referral was submitted.</p><p>Referral: {{$json.referral_id}}<br/>Referral code: {{$json.referral_code}}<br/>Referrer customer: {{$json.referrer_customer_id}}<br/>Referred name: {{$json.referred_name}}<br/>Referred email: {{$json.referred_email}}<br/>Referred phone: {{$json.referred_phone}}<br/>Service: {{$json.service}}</p><p>Notes: {{$json.notes}}</p><p>It is logged on the Referrals tab with reward_status pending. Update status and reward_status as you follow up.</p>",
+        "options": {}
+      },
+      "id": "email-owner-referral",
+      "name": "Email — Owner New Referral Alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1200,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "referral-reply",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-reply",
+      "name": "Webhook — Customer Reply",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        160,
+        840
+      ],
+      "webhookId": "demo-referral-reply"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json || {};\nconst body = raw.body && typeof raw.body === 'object' && !Array.isArray(raw.body) ? raw.body : raw;\nconst fromRaw = String(body.From || body.from || body.phone || body.FromNumber || '').trim();\nconst emailField = String(body.email || body.from_email || body.FromEmail || body.sender || '').trim();\nconst emailFromFrom = fromRaw.includes('@') ? fromRaw : '';\nconst phone = emailFromFrom ? '' : fromRaw;\nconst email = (emailField || emailFromFrom).toLowerCase();\nconst text = String(body.Body || body.body || body.Message || body.text || body.reply || '').trim();\nconst STOP_WORDS = new Set(['stop', 'stopall', 'unsubscribe', 'cancel', 'end', 'quit', 'optout', 'opt out', 'remove']);\nconst normalized = text.toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\\s+/g, ' ').trim();\nconst isStop = STOP_WORDS.has(normalized) || /^(stop|unsubscribe)\\b/.test(normalized) || body.unsubscribe === true;\nreturn [{\n  json: {\n    event: 'referral_reply',\n    customerId: String(body.customer_id || '').trim(),\n    jobId: String(body.job_id || '').trim(),\n    name: String(body.name || body.customer_name || '').trim(),\n    phone,\n    phoneDigits: phone.replace(/\\D/g, '').slice(-10),\n    email,\n    reply: text,\n    isStop,\n    ownerEmail: String(body.owner_email || 'owner@YOURDOMAIN.com').trim(),\n    receivedAt: new Date().toISOString()\n  }\n}];\n"
+      },
+      "id": "parse-reply",
+      "name": "Parse Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        840
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_REFERRAL_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Jobs"
+        },
+        "options": {}
+      },
+      "id": "sheets-read-reply",
+      "name": "Sheets — Read Jobs For Reply",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        680,
+        840
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const reply = $('Parse Reply').first().json;\nconst rows = $input.all().map(i => i.json || {});\nfunction digits(v) { return String(v || '').replace(/\\D/g, '').slice(-10); }\n\nlet match = null;\nfor (const row of rows) {\n  const rowJob = String(row.job_id || '').trim();\n  const rowId = String(row.customer_id || '').trim();\n  const rowEmail = String(row.email || '').trim().toLowerCase();\n  const rowDigits = digits(row.phone);\n  if (reply.jobId && rowJob && reply.jobId === rowJob) { match = row; break; }\n  if (reply.customerId && rowId && reply.customerId === rowId) { match = row; break; }\n  if (reply.email && rowEmail && reply.email === rowEmail) { match = row; break; }\n  if (reply.phoneDigits && rowDigits && reply.phoneDigits === rowDigits) { match = row; break; }\n}\nconst matched = Boolean(match);\nreturn [{\n  json: {\n    ...reply,\n    matched,\n    matchedJobId: matched ? String(match.job_id || '').trim() : '',\n    matchedCustomerId: matched ? String(match.customer_id || '').trim() : '',\n    matchedName: matched ? String(match.customer_name || match.name || '').trim() : '',\n    shouldOptOut: matched && reply.isStop && Boolean(String(match.job_id || '').trim()),\n    ownerEmail: (matched && String(match.owner_email || '').trim()) || reply.ownerEmail\n  }\n}];\n"
+      },
+      "id": "match-reply",
+      "name": "Match Reply To Customer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        840
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.ownerEmail}}",
+        "subject": "={{$json.isStop ? 'Customer opted out of referral messages' : 'Customer replied to a referral request'}}",
+        "html": "=<p>A customer replied to a referral request.</p><p>Job: {{$json.matchedJobId || $json.jobId}}<br/>Customer: {{$json.matchedCustomerId || $json.customerId}}<br/>Name: {{$json.matchedName || $json.name}}<br/>Phone: {{$json.phone}}<br/>Email: {{$json.email}}<br/>Found on sheet: {{$json.matched ? 'yes' : 'no'}}<br/>STOP / opt-out: {{$json.isStop ? 'yes' : 'no'}}</p><p>Reply:</p><p>{{$json.reply}}</p>{{$json.shouldOptOut ? '<p>The row was marked opted_out on the sheet.</p>' : ''}}",
+        "options": {}
+      },
+      "id": "email-owner-reply",
+      "name": "Email — Owner Reply Alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1200,
+        840
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "stop",
+              "leftValue": "={{$json.shouldOptOut}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-stop",
+      "name": "IF STOP Reply And Matched?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1460,
+        840
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_REFERRAL_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Jobs"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "job_id"
+          ],
+          "value": {
+            "job_id": "={{$json.matchedJobId}}",
+            "opted_out": "yes"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-optout",
+      "name": "Sheets — Mark Opted Out",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1720,
+        760
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, event: 'referral_reply', optedOut: $('Match Reply To Customer').first().json.shouldOptOut } }}",
+        "options": {}
+      },
+      "id": "respond-reply",
+      "name": "Respond to Reply Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1980,
+        840
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule — Daily 12:00 PM": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Read Completed Jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Read Completed Jobs": {
+      "main": [
+        [
+          {
+            "node": "Classify Referral Requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Referral Requests": {
+      "main": [
+        [
+          {
+            "node": "IF Has Email?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "IF Has Phone?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Has Email?": {
+      "main": [
+        [
+          {
+            "node": "Email — Referral Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "IF Has Phone?": {
+      "main": [
+        [
+          {
+            "node": "Twilio SMS — Referral Request",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Email — Referral Request": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Update Referral Requested",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio SMS — Referral Request": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Update Referral Requested",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook — Referral Submitted": {
+      "main": [
+        [
+          {
+            "node": "Parse Referral",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Referral": {
+      "main": [
+        [
+          {
+            "node": "IF Valid Referral?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Valid Referral?": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Log Referral",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Sheets — Log Referral": {
+      "main": [
+        [
+          {
+            "node": "Email — Owner New Referral Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook — Customer Reply": {
+      "main": [
+        [
+          {
+            "node": "Parse Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Reply": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Read Jobs For Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Read Jobs For Reply": {
+      "main": [
+        [
+          {
+            "node": "Match Reply To Customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match Reply To Customer": {
+      "main": [
+        [
+          {
+            "node": "Email — Owner Reply Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email — Owner Reply Alert": {
+      "main": [
+        [
+          {
+            "node": "IF STOP Reply And Matched?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF STOP Reply And Matched?": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Mark Opted Out",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Reply Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Mark Opted Out": {
+      "main": [
+        [
+          {
+            "node": "Respond to Reply Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/New_York"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "demo-portfolio-basileion"
+  },
+  "pinData": {},
+  "versionId": "1",
+  "tags": [
+    {
+      "name": "portfolio"
+    },
+    {
+      "name": "referral-requests"
+    }
+  ]
+}

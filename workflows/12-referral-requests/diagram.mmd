@@ -1,0 +1,15 @@
+flowchart LR
+  A[Schedule<br/>Daily 12:00 PM] --> B[Sheets<br/>Read completed jobs]
+  B --> C[Skip not completed,<br/>opted-out, do-not-ask,<br/>no email or phone,<br/>already asked]
+  C --> D{Job done 3+ days<br/>and no request in<br/>last 90 days?}
+  D -->|Yes| E[Email referral<br/>request + link]
+  D -->|Yes| F[SMS referral<br/>request + link]
+  E --> G[Sheets<br/>Mark requested<br/>+ referral code]
+  F --> G
+  S[Webhook<br/>Referral submitted] --> V{Valid referral?<br/>code + contact}
+  V -->|Yes| L[Sheets<br/>Log referral<br/>reward pending]
+  L --> O[Owner<br/>new referral alert]
+  R[Webhook<br/>Customer reply] --> M[Match reply<br/>to customer]
+  M --> P[Owner<br/>reply alert]
+  P --> T{STOP<br/>reply?}
+  T -->|Yes| X[Sheets<br/>Mark opted_out]
