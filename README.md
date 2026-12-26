@@ -1,6 +1,6 @@
 # Free n8n Workflows for Local Service Businesses
 
-Twelve import-ready [n8n](https://n8n.io) workflow demos for local service businesses: lead capture, inbox triage, missed-call text-back, appointment reminders, review requests, invoice and quote follow-up, maintenance reminders, no-show rebooking, client onboarding, renewal reminders, and customer referral requests.
+Thirteen import-ready [n8n](https://n8n.io) workflow demos for local service businesses: lead capture, inbox triage, missed-call text-back, appointment reminders, review requests, invoice and quote follow-up, maintenance reminders, no-show rebooking, client onboarding, renewal reminders, customer referral requests, and a cancellation waitlist.
 
 > **These are demo builds, not client results.** They are portfolio demos. They do not include performance metrics, testimonials, or client names. You need your own n8n instance and API credentials.
 
@@ -8,7 +8,7 @@ Twelve import-ready [n8n](https://n8n.io) workflow demos for local service busin
 - Step-by-step import guide: https://agency-n8n-workflows.pages.dev/guides/import-n8n-workflows/
 - Fixed-price deployment: https://agency-n8n-workflows.pages.dev/services/
 
-## The 12 workflows
+## The 13 workflows
 
 | # | Workflow | Folder | JSON | Live demo page | Nodes | What it does |
 |---|----------|--------|------|----------------|-------|--------------|
@@ -24,6 +24,7 @@ Twelve import-ready [n8n](https://n8n.io) workflow demos for local service busin
 | 10 | New client onboarding | [workflows/10-client-onboarding/](workflows/10-client-onboarding/) | [JSON](workflows/10-client-onboarding/n8n-client-onboarding-workflow.json) | [client-onboarding](https://agency-n8n-workflows.pages.dev/workflows/client-onboarding/) | 22 | Daily 9:00 AM check of newly signed clients; sends a welcome with the intake form, an intake reminder or kickoff scheduling message, and a day-10 check-in with an owner alert. Honors STOP. |
 | 11 | Contract and warranty renewal reminders | [workflows/11-renewal-reminders/](workflows/11-renewal-reminders/) | [JSON](workflows/11-renewal-reminders/n8n-renewal-reminders-workflow.json) | [renewal-reminders](https://agency-n8n-workflows.pages.dev/workflows/renewal-reminders/) | 22 | Daily 8:30 AM check of active contracts; sends renewal reminders 30, 14, and 3 days before the end date plus one lapsed note within 30 days after, with owner alerts and STOP handling. |
 | 12 | Customer referral requests and referral tracker | [workflows/12-referral-requests/](workflows/12-referral-requests/) | [JSON](workflows/12-referral-requests/n8n-referral-requests-workflow.json) | [referral-requests](https://agency-n8n-workflows.pages.dev/workflows/referral-requests/) | 21 | Daily 12:00 PM check of completed jobs; sends one referral request with a personal referral link at least 3 days after the job, at most once per customer every 90 days, logs submitted referrals to a tracker with the reward pending, and alerts the owner on new referrals and replies. Honors STOP. No review gating. |
+| 13 | Last-minute cancellation waitlist and slot filler | [workflows/13-cancellation-waitlist/](workflows/13-cancellation-waitlist/) | [JSON](workflows/13-cancellation-waitlist/n8n-cancellation-waitlist-workflow.json) | [cancellation-waitlist](https://agency-n8n-workflows.pages.dev/workflows/cancellation-waitlist/) | 29 | Appointment-cancelled webhook offers the open slot to the first 3 eligible waitlist entries by join date by email or SMS with a claim link; the first valid claim wins, the owner is alerted, other offers return to waiting, and STOP replies are removed. |
 
 Each folder contains the n8n JSON, a diagram PNG, the Mermaid source (`diagram.mmd`), and a README with setup notes.
 
@@ -43,6 +44,7 @@ flowchart LR
     CO["10 Client onboarding<br/>welcome, intake, kickoff"]
     AR["04 Appointment reminders<br/>24h + 2h"]
     NS["09 No-show rebooking<br/>same day, day 2, 5"]
+    WL["13 Cancellation waitlist<br/>fills open slots"]
   end
   subgraph Keep["Get paid and keep"]
     IF["06 Invoice follow-up<br/>3, 7, 14 days"]
@@ -58,6 +60,7 @@ flowchart LR
   CO --> AR
   AR --> NS
   NS --> AR
+  WL -.->|fills cancelled slots| AR
   AR --> IF
   IF --> RR
   RR --> MR
@@ -90,7 +93,7 @@ You must have consent to send SMS or marketing email. Keep opt-out language, suc
 | 03 Missed-call text-back | Twilio, a chat model, and Google Sheets |
 | 04 Appointment reminders | Google Calendar, Twilio, email (SMTP or Gmail), and Google Sheets |
 | 05 Review requests | Google Sheets, Twilio, and email (SMTP or Gmail) |
-| 06–12 Invoice, quote, maintenance, no-show, onboarding, renewal, referral | Google Sheets, email (SMTP or Gmail), and Twilio if you send SMS |
+| 06–13 Invoice, quote, maintenance, no-show, onboarding, renewal, referral, cancellation waitlist | Google Sheets, email (SMTP or Gmail), and Twilio if you send SMS |
 
 ## Want it deployed for you? Fixed-price packages
 

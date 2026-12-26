@@ -1,0 +1,19 @@
+flowchart LR
+  A[Webhook<br/>Appointment cancelled] --> B{Valid<br/>cancellation?}
+  B -->|Yes| C[Sheets<br/>Read waitlist]
+  C --> D[Match waitlist to open slot<br/>first 3 eligible by join date<br/>skip opted-out, held offers,<br/>other services, date windows]
+  D --> E[Email<br/>open slot offer]
+  D --> F[SMS<br/>open slot offer]
+  E --> G[Sheets<br/>Mark offered]
+  F --> G
+  H[Webhook<br/>Slot claimed] --> I[Decide claim<br/>offered, not taken]
+  I --> J{Claim<br/>accepted?}
+  J -->|Yes| K[Sheets<br/>Mark claimed]
+  K --> L[Owner<br/>slot filled alert]
+  L --> M[Sheets<br/>Return other offers<br/>to waiting]
+  J -->|No| N[Respond<br/>with result]
+  M --> N
+  R[Webhook<br/>Waitlist reply] --> S[Match reply<br/>to waitlist entry]
+  S --> T[Owner<br/>reply alert]
+  T --> U{STOP<br/>reply?}
+  U -->|Yes| V[Sheets<br/>Mark opted_out<br/>and removed]
