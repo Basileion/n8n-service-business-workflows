@@ -1,6 +1,6 @@
 # Free n8n Workflows for Local Service Businesses
 
-Thirteen import-ready [n8n](https://n8n.io) workflow demos for local service businesses: lead capture, inbox triage, missed-call text-back, appointment reminders, review requests, invoice and quote follow-up, maintenance reminders, no-show rebooking, client onboarding, renewal reminders, customer referral requests, and a cancellation waitlist.
+Fourteen import-ready [n8n](https://n8n.io) workflow demos for local service businesses: lead capture, inbox triage, missed-call text-back, appointment reminders, review requests, invoice and quote follow-up, maintenance reminders, no-show rebooking, client onboarding, renewal reminders, customer referral requests, a cancellation waitlist, and dormant lead reactivation.
 
 > **These are demo builds, not client results.** They are portfolio demos. They do not include performance metrics, testimonials, or client names. You need your own n8n instance and API credentials.
 
@@ -8,7 +8,7 @@ Thirteen import-ready [n8n](https://n8n.io) workflow demos for local service bus
 - Step-by-step import guide: https://agency-n8n-workflows.pages.dev/guides/import-n8n-workflows/
 - Fixed-price deployment: https://agency-n8n-workflows.pages.dev/services/
 
-## The 13 workflows
+## The 14 workflows
 
 | # | Workflow | Folder | JSON | Live demo page | Nodes | What it does |
 |---|----------|--------|------|----------------|-------|--------------|
@@ -25,6 +25,7 @@ Thirteen import-ready [n8n](https://n8n.io) workflow demos for local service bus
 | 11 | Contract and warranty renewal reminders | [workflows/11-renewal-reminders/](workflows/11-renewal-reminders/) | [JSON](workflows/11-renewal-reminders/n8n-renewal-reminders-workflow.json) | [renewal-reminders](https://agency-n8n-workflows.pages.dev/workflows/renewal-reminders/) | 22 | Daily 8:30 AM check of active contracts; sends renewal reminders 30, 14, and 3 days before the end date plus one lapsed note within 30 days after, with owner alerts and STOP handling. |
 | 12 | Customer referral requests and referral tracker | [workflows/12-referral-requests/](workflows/12-referral-requests/) | [JSON](workflows/12-referral-requests/n8n-referral-requests-workflow.json) | [referral-requests](https://agency-n8n-workflows.pages.dev/workflows/referral-requests/) | 21 | Daily 12:00 PM check of completed jobs; sends one referral request with a personal referral link at least 3 days after the job, at most once per customer every 90 days, logs submitted referrals to a tracker with the reward pending, and alerts the owner on new referrals and replies. Honors STOP. No review gating. |
 | 13 | Last-minute cancellation waitlist and slot filler | [workflows/13-cancellation-waitlist/](workflows/13-cancellation-waitlist/) | [JSON](workflows/13-cancellation-waitlist/n8n-cancellation-waitlist-workflow.json) | [cancellation-waitlist](https://agency-n8n-workflows.pages.dev/workflows/cancellation-waitlist/) | 29 | Appointment-cancelled webhook offers the open slot to the first 3 eligible waitlist entries by join date by email or SMS with a claim link; the first valid claim wins, the owner is alerted, other offers return to waiting, and STOP replies are removed. |
+| 14 | Dormant lead reactivation | [workflows/14-dormant-lead-reactivation/](workflows/14-dormant-lead-reactivation/) | [JSON](workflows/14-dormant-lead-reactivation/n8n-dormant-lead-reactivation-workflow.json) | [dormant-lead-reactivation](https://agency-n8n-workflows.pages.dev/workflows/dormant-lead-reactivation/) | 20 | Daily 10:30 AM check of leads that never booked; sends the next unsent check-in with a booking link at 30, 60, and 90 days since last contact, alerts the owner after the final step, marks STOP replies opted out, and marks other replies as replied. |
 
 Each folder contains the n8n JSON, a diagram PNG, the Mermaid source (`diagram.mmd`), and a README with setup notes.
 
@@ -39,6 +40,7 @@ flowchart LR
     IT["02 Inbox triage<br/>and draft replies"]
     MC["03 Missed-call<br/>text-back"]
     QF["07 Quote follow-up<br/>day 2, 5, 10"]
+    DL["14 Dormant lead reactivation<br/>30, 60, 90 days"]
   end
   subgraph Deliver["Book and deliver"]
     CO["10 Client onboarding<br/>welcome, intake, kickoff"]
@@ -54,6 +56,7 @@ flowchart LR
     RF["12 Referral requests<br/>3+ days after job"]
   end
   LC --> QF
+  DL -.->|quiet leads| QF
   IT --> QF
   MC --> AR
   QF --> CO
@@ -93,7 +96,7 @@ You must have consent to send SMS or marketing email. Keep opt-out language, suc
 | 03 Missed-call text-back | Twilio, a chat model, and Google Sheets |
 | 04 Appointment reminders | Google Calendar, Twilio, email (SMTP or Gmail), and Google Sheets |
 | 05 Review requests | Google Sheets, Twilio, and email (SMTP or Gmail) |
-| 06–13 Invoice, quote, maintenance, no-show, onboarding, renewal, referral, cancellation waitlist | Google Sheets, email (SMTP or Gmail), and Twilio if you send SMS |
+| 06–14 Invoice, quote, maintenance, no-show, onboarding, renewal, referral, cancellation waitlist, dormant lead reactivation | Google Sheets, email (SMTP or Gmail), and Twilio if you send SMS |
 
 ## Want it deployed for you? Fixed-price packages
 
