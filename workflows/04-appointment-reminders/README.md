@@ -90,8 +90,12 @@ curl -X POST "https://YOUR_N8N/webhook/appointment-reply" \
 - If the appointment is less than 24 hours (or 2 hours) away, the corresponding Wait node resumes almost immediately so you can still test the send path.
 - You must have consent to text. Keep opt-out language (Reply STOP) in the SMS templates.
 
-## Want it set up for you?
+## Want this installed for your shop?
 
-Fixed-price deployment in n8n, Make, or GoHighLevel: [https://agency-n8n-workflows.pages.dev/services/](https://agency-n8n-workflows.pages.dev/services/). All free workflows: [https://agency-n8n-workflows.pages.dev/](https://agency-n8n-workflows.pages.dev/).
+If you would rather not wire the credentials yourself, we install and test the workflow in your n8n, Make, or GoHighLevel account.
+
+Request setup: [https://agency-n8n-workflows.pages.dev/?ref=github-n8n#setup](https://agency-n8n-workflows.pages.dev/?ref=github-n8n#setup)
+
+Fixed-price packages: [https://agency-n8n-workflows.pages.dev/services/](https://agency-n8n-workflows.pages.dev/services/). All free workflows: [https://agency-n8n-workflows.pages.dev/](https://agency-n8n-workflows.pages.dev/).
 
 Licensed under the [MIT License](../../LICENSE).

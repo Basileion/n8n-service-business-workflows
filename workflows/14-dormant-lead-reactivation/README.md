@@ -80,8 +80,12 @@ Full step-by-step instructions: https://agency-n8n-workflows.pages.dev/guides/im
 - The 30, 60, and 90 day steps and the 14-day minimum gap can be changed in the Classify Dormant Leads Code node.
 - You must have consent to text or email leads.
 
-## Want it set up for you?
+## Want this installed for your shop?
 
-Fixed-price deployment in n8n, Make, or GoHighLevel: [https://agency-n8n-workflows.pages.dev/services/](https://agency-n8n-workflows.pages.dev/services/). All free workflows: [https://agency-n8n-workflows.pages.dev/](https://agency-n8n-workflows.pages.dev/).
+If you would rather not wire the credentials yourself, we install and test the workflow in your n8n, Make, or GoHighLevel account.
+
+Request setup: [https://agency-n8n-workflows.pages.dev/?ref=github-n8n#setup](https://agency-n8n-workflows.pages.dev/?ref=github-n8n#setup)
+
+Fixed-price packages: [https://agency-n8n-workflows.pages.dev/services/](https://agency-n8n-workflows.pages.dev/services/). All free workflows: [https://agency-n8n-workflows.pages.dev/](https://agency-n8n-workflows.pages.dev/).
 
 Licensed under the [MIT License](../../LICENSE).

@@ -8,6 +8,12 @@ Fifteen import-ready [n8n](https://n8n.io) workflow demos for local service busi
 - Step-by-step import guide: https://agency-n8n-workflows.pages.dev/guides/import-n8n-workflows/
 - Fixed-price deployment: https://agency-n8n-workflows.pages.dev/services/
 
+## Want this installed for your shop?
+
+If you would rather not wire the credentials yourself, we install and test the workflow in your n8n, Make, or GoHighLevel account.
+
+Request setup: [https://agency-n8n-workflows.pages.dev/?ref=github-n8n#setup](https://agency-n8n-workflows.pages.dev/?ref=github-n8n#setup)
+
 ## The 15 workflows
 
 | # | Workflow | Folder | JSON | Live demo page | Nodes | What it does |
