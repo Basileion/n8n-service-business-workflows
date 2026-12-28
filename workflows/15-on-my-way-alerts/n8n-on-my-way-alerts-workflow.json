@@ -1,0 +1,618 @@
+{
+  "name": "Technician On My Way Dispatch ETA Alerts",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "technician-on-my-way",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "webhook-dispatch",
+      "name": "Webhook — Technician On My Way",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        160,
+        200
+      ],
+      "webhookId": "demo-technician-on-my-way"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json || {};\nconst body = raw.body && typeof raw.body === 'object' && !Array.isArray(raw.body) ? raw.body : raw;\nconst d = body.dispatch && typeof body.dispatch === 'object' ? body.dispatch : body;\nconst appointmentId = String(d.appointment_id || d.job_id || d.id || '').trim();\nconst etaRaw = d.eta_minutes ?? d.eta ?? '';\nconst etaNum = Number(String(etaRaw).replace(/[^0-9.]/g, ''));\nconst etaMinutes = String(etaRaw).trim() !== '' && Number.isFinite(etaNum) && etaNum > 0 ? Math.round(etaNum) : null;\nconst etaTimeRaw = String(d.eta_time || '').trim();\nconst etaTime = etaTimeRaw && !Number.isNaN(new Date(etaTimeRaw).getTime()) ? etaTimeRaw : '';\nreturn [{ json: {\n  isValidDispatch: Boolean(appointmentId),\n  appointmentId,\n  etaMinutes,\n  etaTime,\n  technician: String(d.technician || d.technician_name || d.tech || '').trim(),\n  // Fallback contact details if the appointment is not on the sheet yet.\n  customerName: String(d.customer_name || d.name || '').trim(),\n  email: String(d.email || '').trim(),\n  phone: String(d.phone || '').trim(),\n  service: String(d.service || '').trim(),\n  business: String(d.business_name || 'our team').trim() || 'our team',\n  ownerEmail: String(d.owner_email || 'owner@YOURDOMAIN.com').trim(),\n  receivedAt: new Date().toISOString()\n} }];\n"
+      },
+      "id": "parse-dispatch",
+      "name": "Parse Dispatch",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "valid-dispatch",
+              "leftValue": "={{$json.isValidDispatch}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-valid",
+      "name": "IF Valid Dispatch?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_APPOINTMENTS_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Appointments"
+        },
+        "options": {}
+      },
+      "id": "sheets-read",
+      "name": "Sheets — Read Appointments",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        940,
+        160
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const dispatch = $('Parse Dispatch').first().json;\nconst rows = $input.all().map(i => i.json || {});\nconst tz = 'America/New_York';\nconst SKIP_STATUSES = new Set(['cancelled', 'canceled', 'completed', 'complete', 'done', 'no_show', 'noshow']);\nconst norm = (v) => String(v ?? '').trim().toLowerCase().replace(/[\\s-]+/g, '_');\nfunction isTruthy(value) {\n  const s = String(value ?? '').trim().toLowerCase();\n  return ['yes', 'y', 'true', '1', 'opted_out', 'opted out', 'stop', 'unsubscribed', 'x'].includes(s);\n}\nif (!dispatch.isValidDispatch) return [];\n\nconst row = rows.find(r => String(r.appointment_id || '').trim() === dispatch.appointmentId) || null;\nif (row) {\n  if (SKIP_STATUSES.has(norm(row.status))) return [];\n  if (isTruthy(row.opted_out)) return [];\n  if (String(row.on_my_way_sent_at || '').trim()) return []; // already alerted for this appointment\n}\nconst email = String((row && row.email) || dispatch.email || '').trim();\nconst phone = String((row && row.phone) || dispatch.phone || '').trim();\nconst emailOk = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email);\nconst phoneOk = phone.replace(/\\D/g, '').length >= 10;\nif (!emailOk && !phoneOk) return [];\n\nlet etaText = '';\nif (dispatch.etaMinutes !== null) etaText = 'in about ' + dispatch.etaMinutes + ' minute' + (dispatch.etaMinutes === 1 ? '' : 's');\nelse if (dispatch.etaTime) etaText = 'around ' + new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(new Date(dispatch.etaTime));\nelse etaText = 'shortly';\n\nconst name = String((row && (row.customer_name || row.name)) || dispatch.customerName || '').trim();\nconst technician = dispatch.technician || String((row && row.technician) || '').trim();\nreturn [{ json: {\n  appointmentId: dispatch.appointmentId,\n  foundOnSheet: Boolean(row),\n  name: name || 'there',\n  firstName: (name || 'there').split(/\\s+/)[0],\n  email: emailOk ? email : '',\n  phone: phoneOk ? phone : '',\n  hasEmail: emailOk,\n  hasPhone: phoneOk,\n  service: String((row && row.service) || dispatch.service || 'your appointment').trim() || 'your appointment',\n  technician: technician || 'Your technician',\n  technicianNamed: Boolean(technician),\n  etaText,\n  business: String((row && row.business_name) || '').trim() || dispatch.business,\n  ownerEmail: String((row && row.owner_email) || '').trim() || dispatch.ownerEmail\n} }];\n"
+      },
+      "id": "prepare-alert",
+      "name": "Prepare On My Way Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "has-email",
+              "leftValue": "={{$json.hasEmail}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-email",
+      "name": "IF Has Email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1460,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "has-phone",
+              "leftValue": "={{$json.hasPhone}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-phone",
+      "name": "IF Has Phone?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1460,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.email}}",
+        "subject": "={{$json.technician + ' is on the way'}}",
+        "html": "=<p>Hi {{$json.firstName}},</p><p>{{$json.technicianNamed ? $json.technician + ' from ' + $json.business : $json.technician}} is on the way for {{$json.service}} and should arrive {{$json.etaText}}.</p><p>If you need to reach us before arrival, just reply to this email.</p><p>{{$json.business}}</p><p style=\"font-size:12px;color:#555\">To stop these messages, reply with UNSUBSCRIBE.</p>",
+        "options": {}
+      },
+      "id": "email-alert",
+      "name": "Email — On My Way Alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1720,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "from": "={{$env.TWILIO_FROM || '+15551234567'}}",
+        "to": "={{$json.phone}}",
+        "message": "={{'Hi ' + $json.firstName + ', ' + ($json.technicianNamed ? $json.technician + ' from ' + $json.business : $json.technician) + ' is on the way for ' + $json.service + ' and should arrive ' + $json.etaText + '. Reply STOP to opt out.'}}"
+      },
+      "id": "sms-alert",
+      "name": "Twilio SMS — On My Way Alert",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1720,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_APPOINTMENTS_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Appointments"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "appointment_id"
+          ],
+          "value": {
+            "appointment_id": "={{$('Prepare On My Way Alert').item.json.appointmentId}}",
+            "on_my_way_sent_at": "={{$now.toISO()}}",
+            "status": "on_the_way"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-sent",
+      "name": "Sheets — Mark On My Way Sent",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1980,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "on-my-way-reply",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-reply",
+      "name": "Webhook — Customer Reply",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        160,
+        600
+      ],
+      "webhookId": "demo-on-my-way-reply"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json || {};\nconst body = raw.body && typeof raw.body === 'object' && !Array.isArray(raw.body) ? raw.body : raw;\nconst fromRaw = String(body.From || body.from || body.phone || body.FromNumber || '').trim();\nconst emailField = String(body.email || body.from_email || body.FromEmail || body.sender || '').trim();\nconst emailFromFrom = fromRaw.includes('@') ? fromRaw : '';\nconst phone = emailFromFrom ? '' : fromRaw;\nconst email = (emailField || emailFromFrom).toLowerCase();\nconst text = String(body.Body || body.body || body.Message || body.text || body.reply || '').trim();\nconst STOP_WORDS = new Set(['stop', 'stopall', 'unsubscribe', 'cancel', 'end', 'quit', 'optout', 'opt out', 'remove']);\nconst normalized = text.toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\\s+/g, ' ').trim();\nconst isStop = STOP_WORDS.has(normalized) || /^(stop|unsubscribe)\\b/.test(normalized) || body.unsubscribe === true;\nreturn [{\n  json: {\n    event: 'on_my_way_reply',\n    appointmentId: String(body.appointment_id || '').trim(),\n    name: String(body.name || body.customer_name || '').trim(),\n    phone,\n    phoneDigits: phone.replace(/\\D/g, '').slice(-10),\n    email,\n    reply: text,\n    isStop,\n    ownerEmail: String(body.owner_email || 'owner@YOURDOMAIN.com').trim(),\n    receivedAt: new Date().toISOString()\n  }\n}];\n"
+      },
+      "id": "parse-reply",
+      "name": "Parse Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_APPOINTMENTS_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Appointments"
+        },
+        "options": {}
+      },
+      "id": "sheets-read-reply",
+      "name": "Sheets — Read Appointments For Reply",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        680,
+        600
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const reply = $('Parse Reply').first().json;\nconst rows = $input.all().map(i => i.json || {});\nfunction digits(v) { return String(v || '').replace(/\\D/g, '').slice(-10); }\nlet match = null;\nfor (const row of rows) {\n  const rowId = String(row.appointment_id || '').trim();\n  const rowEmail = String(row.email || '').trim().toLowerCase();\n  const rowDigits = digits(row.phone);\n  if (reply.appointmentId && rowId && reply.appointmentId === rowId) { match = row; break; }\n  if (reply.email && rowEmail && reply.email === rowEmail) { match = row; break; }\n  if (reply.phoneDigits && rowDigits && reply.phoneDigits === rowDigits) { match = row; break; }\n}\nconst matched = Boolean(match);\nconst matchedAppointmentId = matched ? String(match.appointment_id || '').trim() : '';\nreturn [{\n  json: {\n    ...reply,\n    matched,\n    matchedAppointmentId,\n    matchedName: matched ? String(match.customer_name || match.name || '').trim() : '',\n    shouldOptOut: matched && reply.isStop && Boolean(matchedAppointmentId),\n    ownerEmail: (matched && String(match.owner_email || '').trim()) || reply.ownerEmail\n  }\n}];\n"
+      },
+      "id": "match-reply",
+      "name": "Match Reply To Appointment",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.ownerEmail}}",
+        "subject": "={{$json.isStop ? 'Customer opted out of appointment messages' : 'Customer replied to an on-my-way alert'}}",
+        "html": "=<p>A customer replied to an on-my-way alert.</p><p>Appointment: {{$json.matchedAppointmentId || $json.appointmentId}}<br/>Name: {{$json.matchedName || $json.name}}<br/>Phone: {{$json.phone}}<br/>Email: {{$json.email}}<br/>Found on sheet: {{$json.matched ? 'yes' : 'no'}}<br/>STOP / opt-out: {{$json.isStop ? 'yes' : 'no'}}</p><p>Reply:</p><p>{{$json.reply}}</p>{{$json.shouldOptOut ? '<p>The row was marked opted_out on the sheet.</p>' : ''}}",
+        "options": {}
+      },
+      "id": "email-owner-reply",
+      "name": "Email — Owner Reply Alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1200,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "stop",
+              "leftValue": "={{$json.shouldOptOut}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-stop",
+      "name": "IF STOP Reply And Matched?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1460,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_APPOINTMENTS_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Appointments"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "appointment_id"
+          ],
+          "value": {
+            "appointment_id": "={{$json.matchedAppointmentId}}",
+            "opted_out": "yes"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-optout",
+      "name": "Sheets — Mark Opted Out",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1720,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: true, event: 'on_my_way_reply', optedOut: $('Match Reply To Appointment').first().json.shouldOptOut } }}",
+        "options": {}
+      },
+      "id": "respond-reply",
+      "name": "Respond to Reply Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1980,
+        600
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook — Technician On My Way": {
+      "main": [
+        [
+          {
+            "node": "Parse Dispatch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Dispatch": {
+      "main": [
+        [
+          {
+            "node": "IF Valid Dispatch?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Valid Dispatch?": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Read Appointments",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Sheets — Read Appointments": {
+      "main": [
+        [
+          {
+            "node": "Prepare On My Way Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare On My Way Alert": {
+      "main": [
+        [
+          {
+            "node": "IF Has Email?",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "IF Has Phone?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Has Email?": {
+      "main": [
+        [
+          {
+            "node": "Email — On My Way Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "IF Has Phone?": {
+      "main": [
+        [
+          {
+            "node": "Twilio SMS — On My Way Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Email — On My Way Alert": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Mark On My Way Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio SMS — On My Way Alert": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Mark On My Way Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook — Customer Reply": {
+      "main": [
+        [
+          {
+            "node": "Parse Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Reply": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Read Appointments For Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Read Appointments For Reply": {
+      "main": [
+        [
+          {
+            "node": "Match Reply To Appointment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match Reply To Appointment": {
+      "main": [
+        [
+          {
+            "node": "Email — Owner Reply Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email — Owner Reply Alert": {
+      "main": [
+        [
+          {
+            "node": "IF STOP Reply And Matched?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF STOP Reply And Matched?": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Mark Opted Out",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Reply Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Mark Opted Out": {
+      "main": [
+        [
+          {
+            "node": "Respond to Reply Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/New_York"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "demo-portfolio-basileion"
+  },
+  "pinData": {},
+  "versionId": "1",
+  "tags": [
+    {
+      "name": "portfolio"
+    },
+    {
+      "name": "on-my-way-alerts"
+    }
+  ]
+}

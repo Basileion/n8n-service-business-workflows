@@ -1,0 +1,12 @@
+flowchart LR
+  A[Webhook<br/>Technician on my way] --> B{Valid dispatch?<br/>appointment id}
+  B -->|Yes| C[Sheets<br/>Read appointments]
+  C --> D[Prepare alert<br/>skip cancelled, completed,<br/>opted-out, already alerted,<br/>no email or phone]
+  D --> E[Email<br/>on my way + ETA]
+  D --> F[SMS<br/>on my way + ETA]
+  E --> G[Sheets<br/>Mark on my way sent]
+  F --> G
+  R[Webhook<br/>Customer reply] --> M[Match reply<br/>to appointment]
+  M --> P[Owner<br/>reply alert]
+  P --> T{STOP<br/>reply?}
+  T -->|Yes| X[Sheets<br/>Mark opted_out]
