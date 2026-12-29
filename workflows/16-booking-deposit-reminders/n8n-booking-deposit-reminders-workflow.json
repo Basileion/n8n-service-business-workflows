@@ -1,0 +1,785 @@
+{
+  "name": "Pre-Appointment Booking Deposit Reminders and Confirmations",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 11,
+              "triggerAtMinute": 30
+            }
+          ]
+        }
+      },
+      "id": "schedule",
+      "name": "Schedule — Daily 11:30 AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        160,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_BOOKINGS_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Bookings"
+        },
+        "options": {}
+      },
+      "id": "sheets-read",
+      "name": "Sheets — Read Bookings",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        420,
+        180
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const tz = 'America/New_York';\n// First reminder when the appointment is within 72 hours; final reminder within 24 hours.\nconst FIRST_REMINDER_HOURS = 72;\nconst FINAL_REMINDER_HOURS = 24;\nconst norm = (v) => String(v ?? '').trim().toLowerCase().replace(/[\\s-]+/g, '_');\nconst truthy = (v) => ['yes','y','true','1','stop','unsubscribed','opted_out','x'].includes(norm(v));\nconst esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;').replace(/'/g, '&#39;');\nconst money = (v) => { const s = String(v ?? '').replace(/[$,\\s]/g, ''); return s === '' ? NaN : Number(s); };\nconst SETTLED = new Set(['paid', 'waived', 'refunded', 'received']);\nconst CLOSED = new Set(['cancelled', 'canceled', 'completed', 'complete', 'done', 'no_show']);\nconst now = Date.now();\nconst out = [];\nconst seen = new Set();\n\nfor (const row of $input.all().map(i => i.json || {})) {\n  const id = String(row.booking_id ?? '').trim();\n  if (!id || seen.has(id)) continue;\n  seen.add(id);\n  if (SETTLED.has(norm(row.deposit_status)) || CLOSED.has(norm(row.status))) continue;\n  if (truthy(row.opted_out)) continue;\n  const amount = money(row.deposit_amount);\n  if (!Number.isFinite(amount) || amount <= 0) continue;\n  const rawStart = String(row.appointment_start ?? '').trim();\n  // Require an explicit UTC offset so the appointment time is unambiguous.\n  if (!/(Z|[+-]\\d{2}:?\\d{2})$/i.test(rawStart)) continue;\n  const start = new Date(rawStart);\n  if (Number.isNaN(start.getTime())) continue;\n  const hours = (start.getTime() - now) / 3600000;\n  if (hours <= 0 || hours > FIRST_REMINDER_HOURS) continue;\n  const stageRaw = String(row.deposit_reminder_stage ?? '').trim();\n  const stage = stageRaw === '' ? 0 : Number(stageRaw);\n  if (![0, 1, 2].includes(stage) || stage === 2) continue;\n  const next = hours <= FINAL_REMINDER_HOURS ? 2 : 1;\n  if (next <= stage) continue;\n  const link = String(row.deposit_link ?? '').trim();\n  if (!/^https:\\/\\/[^\\s]+$/i.test(link)) continue;\n  const email = String(row.email ?? '').trim();\n  const phone = String(row.phone ?? '').trim();\n  const hasEmail = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email);\n  const hasPhone = phone.replace(/\\D/g, '').length >= 10;\n  if (!hasEmail && !hasPhone) continue;\n  const name = String(row.customer_name ?? '').trim() || 'there';\n  const firstName = name.split(/\\s+/)[0];\n  const service = String(row.service ?? '').trim() || 'your appointment';\n  const business = String(row.business_name ?? '').trim() || 'our team';\n  const appointmentLabel = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(start);\n  out.push({ json: {\n    bookingId: id, name, firstName, service, business, appointmentLabel,\n    email: hasEmail ? email : '', phone: hasPhone ? phone : '', hasEmail, hasPhone,\n    amount: amount.toFixed(2), link, stage: next, isFinal: next === 2,\n    ownerEmail: String(row.owner_email ?? '').trim() || 'owner@YOURDOMAIN.com',\n    safe: { firstName: esc(firstName), service: esc(service), business: esc(business), link: esc(link), name: esc(name), id: esc(id) }\n  } });\n}\nreturn out;\n"
+      },
+      "id": "classify",
+      "name": "Classify Unpaid Deposits",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "has-email",
+              "leftValue": "={{$json.hasEmail}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-email",
+      "name": "IF Has Email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        940,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.email}}",
+        "subject": "={{($json.isFinal ? 'Final reminder: ' : 'Reminder: ') + 'deposit for ' + $json.service}}",
+        "html": "=<p>Hi {{$json.safe.firstName}},</p><p>Our records show that the ${{$json.amount}} deposit for {{$json.safe.service}} on {{$json.appointmentLabel}} has not been received.</p><p>You can pay here: <a href=\"{{$json.safe.link}}\">{{$json.safe.link}}</a>. If you already paid, please contact us.</p><p>{{$json.safe.business}}</p>",
+        "options": {}
+      },
+      "id": "email-reminder",
+      "name": "Email — Deposit Reminder",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1200,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "also-phone",
+              "leftValue": "={{$('Classify Unpaid Deposits').item.json.hasPhone}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-phone",
+      "name": "IF Also Send SMS?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1460,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "from": "={{$env.TWILIO_FROM || '+15551234567'}}",
+        "to": "={{$('Classify Unpaid Deposits').item.json.phone}}",
+        "message": "={{(b => 'Hi ' + b.firstName + ', ' + b.business + ': the $' + b.amount + ' deposit for ' + b.service + ' on ' + b.appointmentLabel + ' is still due. Pay here: ' + b.link + ' Reply STOP to opt out.')($('Classify Unpaid Deposits').item.json)}}"
+      },
+      "id": "sms-reminder",
+      "name": "Twilio SMS — Deposit Reminder",
+      "type": "n8n-nodes-base.twilio",
+      "typeVersion": 1,
+      "position": [
+        1720,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_BOOKINGS_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Bookings"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "booking_id"
+          ],
+          "value": {
+            "booking_id": "={{$('Classify Unpaid Deposits').item.json.bookingId}}",
+            "deposit_reminder_stage": "={{String($('Classify Unpaid Deposits').item.json.stage)}}",
+            "last_deposit_reminder_at": "={{$now.toISO()}}"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-update",
+      "name": "Sheets — Mark Deposit Reminder Sent",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1980,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "final",
+              "leftValue": "={{$('Classify Unpaid Deposits').item.json.isFinal}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-final",
+      "name": "IF Final Reminder?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2240,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$('Classify Unpaid Deposits').item.json.ownerEmail}}",
+        "subject": "={{'Final deposit reminder: booking ' + $('Classify Unpaid Deposits').item.json.bookingId}}",
+        "html": "=<p>Booking {{$('Classify Unpaid Deposits').item.json.safe.id}} ({{$('Classify Unpaid Deposits').item.json.safe.name}}) still has an unpaid deposit of ${{$('Classify Unpaid Deposits').item.json.amount}}. The appointment is {{$('Classify Unpaid Deposits').item.json.appointmentLabel}}.</p><p>The booking has not been cancelled automatically.</p>",
+        "options": {}
+      },
+      "id": "email-owner-final",
+      "name": "Email — Owner Final Deposit Alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2500,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "booking-deposit-paid",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "webhook-payment",
+      "name": "Webhook — Deposit Paid",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        160,
+        840
+      ],
+      "webhookId": "demo-booking-deposit-paid"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json || {};\nconst b = raw.body && typeof raw.body === 'object' && !Array.isArray(raw.body) ? raw.body : raw;\nconst bookingId = String(b.booking_id ?? '').trim();\nconst paymentId = String(b.payment_id ?? '').trim();\nconst amountRaw = String(b.amount_paid ?? '').replace(/[$,\\s]/g, '');\nconst amountPaid = amountRaw === '' ? NaN : Number(amountRaw);\nconst status = String(b.status ?? '').trim().toLowerCase();\nreturn [{ json: {\n  bookingId, paymentId,\n  amountPaid: Number.isFinite(amountPaid) ? amountPaid : null,\n  status,\n  isValidPayment: Boolean(bookingId && paymentId && Number.isFinite(amountPaid) && amountPaid > 0 && (status === 'paid' || status === 'succeeded'))\n} }];\n"
+      },
+      "id": "parse-payment",
+      "name": "Parse Deposit Payment",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        420,
+        840
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "valid",
+              "leftValue": "={{$json.isValidPayment}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-valid",
+      "name": "IF Valid Payment?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        680,
+        840
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_BOOKINGS_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Bookings"
+        },
+        "options": {}
+      },
+      "id": "sheets-read-payment",
+      "name": "Sheets — Read Bookings For Payment",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        940,
+        800
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const p = $('Parse Deposit Payment').first().json;\nconst rows = $input.all().map(i => i.json || {});\nconst norm = (v) => String(v ?? '').trim().toLowerCase().replace(/[\\s-]+/g, '_');\nconst esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;').replace(/'/g, '&#39;');\nconst row = rows.find(r => String(r.booking_id ?? '').trim() === p.bookingId);\nlet result = 'unknown_booking';\nlet required = NaN;\nif (row) {\n  required = Number(String(row.deposit_amount ?? '').replace(/[$,\\s]/g, ''));\n  const ds = norm(row.deposit_status);\n  if (['paid','waived','refunded','received'].includes(ds)) result = 'already_settled';\n  else if (['cancelled','canceled'].includes(norm(row.status))) result = 'booking_cancelled';\n  else if (String(row.deposit_amount ?? '').trim() === '' || !Number.isFinite(required) || required <= 0) result = 'invalid_deposit';\n  else if (Math.round(p.amountPaid * 100) < Math.round(required * 100)) result = 'underpaid';\n  else result = 'confirmed';\n}\nconst email = String((row && row.email) || '').trim();\nconst hasEmail = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email);\nconst optedOut = row ? ['yes','y','true','1','stop','unsubscribed','opted_out','x'].includes(norm(row.opted_out)) : false;\nconst name = String((row && row.customer_name) || '').trim() || 'there';\nreturn [{ json: {\n  ...p, result,\n  confirmed: result === 'confirmed',\n  needsReview: ['unknown_booking','booking_cancelled','invalid_deposit','underpaid'].includes(result),\n  required: Number.isFinite(required) ? required.toFixed(2) : '',\n  email: hasEmail ? email : '',\n  sendCustomer: result === 'confirmed' && hasEmail && !optedOut,\n  ownerEmail: String((row && row.owner_email) || '').trim() || 'owner@YOURDOMAIN.com',\n  safe: { firstName: esc(name.split(/\\s+/)[0]), service: esc((row && row.service) || 'your appointment'), business: esc((row && row.business_name) || 'our team'), id: esc(p.bookingId), paymentId: esc(p.paymentId) }\n} }];\n"
+      },
+      "id": "decide-payment",
+      "name": "Decide Deposit Payment",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "confirmed",
+              "leftValue": "={{$json.confirmed}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-confirmed",
+      "name": "IF Payment Confirmed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1460,
+        800
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_BOOKINGS_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Bookings"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "matchingColumns": [
+            "booking_id"
+          ],
+          "value": {
+            "booking_id": "={{$json.bookingId}}",
+            "deposit_status": "paid",
+            "deposit_payment_id": "={{$json.paymentId}}",
+            "deposit_paid_at": "={{$now.toISO()}}"
+          }
+        },
+        "options": {}
+      },
+      "id": "sheets-paid",
+      "name": "Sheets — Mark Deposit Paid",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1720,
+        720
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$('Decide Deposit Payment').first().json.ownerEmail}}",
+        "subject": "={{'Deposit received: booking ' + $('Decide Deposit Payment').first().json.bookingId }}",
+        "html": "=<p>Deposit of ${{$('Decide Deposit Payment').first().json.amountPaid}} received for booking {{$('Decide Deposit Payment').first().json.safe.id}}. Payment reference: {{$('Decide Deposit Payment').first().json.safe.paymentId}}.</p>",
+        "options": {}
+      },
+      "id": "email-owner-paid",
+      "name": "Email — Owner Deposit Confirmed",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1980,
+        640
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "customer",
+              "leftValue": "={{$('Decide Deposit Payment').first().json.sendCustomer}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-customer",
+      "name": "IF Send Customer Confirmation?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1980,
+        840
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$('Decide Deposit Payment').first().json.email}}",
+        "subject": "={{'Deposit received for ' + $('Decide Deposit Payment').first().json.bookingId }}",
+        "html": "=<p>Hi {{$('Decide Deposit Payment').first().json.safe.firstName}},</p><p>We received your ${{$('Decide Deposit Payment').first().json.amountPaid}} deposit for {{$('Decide Deposit Payment').first().json.safe.service}}. Thank you.</p><p>{{$('Decide Deposit Payment').first().json.safe.business}}</p>",
+        "options": {}
+      },
+      "id": "email-customer-paid",
+      "name": "Email — Customer Deposit Confirmation",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2240,
+        840
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "review",
+              "leftValue": "={{$json.needsReview}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "if-review",
+      "name": "IF Payment Needs Review?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1720,
+        1000
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "hello@YOURDOMAIN.com",
+        "toEmail": "={{$json.ownerEmail}}",
+        "subject": "={{'Deposit payment needs review: ' + $json.result}}",
+        "html": "=<p>A deposit payment needs review: {{$json.result}}.</p><p>Booking: {{$json.safe.id}}<br/>Payment reference: {{$json.safe.paymentId}}<br/>Amount paid: ${{$json.amountPaid}}<br/>Deposit required: {{$json.required}}</p><p>The booking was not marked paid.</p>",
+        "options": {}
+      },
+      "id": "email-owner-review",
+      "name": "Email — Owner Payment Review Alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1980,
+        1060
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule — Daily 11:30 AM": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Read Bookings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Read Bookings": {
+      "main": [
+        [
+          {
+            "node": "Classify Unpaid Deposits",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Unpaid Deposits": {
+      "main": [
+        [
+          {
+            "node": "IF Has Email?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Has Email?": {
+      "main": [
+        [
+          {
+            "node": "Email — Deposit Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Twilio SMS — Deposit Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email — Deposit Reminder": {
+      "main": [
+        [
+          {
+            "node": "IF Also Send SMS?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Also Send SMS?": {
+      "main": [
+        [
+          {
+            "node": "Twilio SMS — Deposit Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sheets — Mark Deposit Reminder Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Twilio SMS — Deposit Reminder": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Mark Deposit Reminder Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Mark Deposit Reminder Sent": {
+      "main": [
+        [
+          {
+            "node": "IF Final Reminder?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Final Reminder?": {
+      "main": [
+        [
+          {
+            "node": "Email — Owner Final Deposit Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Webhook — Deposit Paid": {
+      "main": [
+        [
+          {
+            "node": "Parse Deposit Payment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Deposit Payment": {
+      "main": [
+        [
+          {
+            "node": "IF Valid Payment?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Valid Payment?": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Read Bookings For Payment",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Sheets — Read Bookings For Payment": {
+      "main": [
+        [
+          {
+            "node": "Decide Deposit Payment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decide Deposit Payment": {
+      "main": [
+        [
+          {
+            "node": "IF Payment Confirmed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Payment Confirmed?": {
+      "main": [
+        [
+          {
+            "node": "Sheets — Mark Deposit Paid",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "IF Payment Needs Review?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets — Mark Deposit Paid": {
+      "main": [
+        [
+          {
+            "node": "Email — Owner Deposit Confirmed",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "IF Send Customer Confirmation?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Send Customer Confirmation?": {
+      "main": [
+        [
+          {
+            "node": "Email — Customer Deposit Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "IF Payment Needs Review?": {
+      "main": [
+        [
+          {
+            "node": "Email — Owner Payment Review Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/New_York"
+  },
+  "staticData": null,
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "instanceId": "demo-portfolio-basileion"
+  },
+  "pinData": {},
+  "versionId": "1",
+  "tags": [
+    {
+      "name": "portfolio"
+    },
+    {
+      "name": "booking-deposit-reminders"
+    }
+  ]
+}

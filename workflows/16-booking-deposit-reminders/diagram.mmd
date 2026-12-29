@@ -1,0 +1,14 @@
+flowchart LR
+  A[Schedule<br/>Daily 11:30 AM] --> B[Sheets<br/>Read bookings]
+  B --> C[Unpaid deposits<br/>within 72 hours<br/>skip paid, cancelled,<br/>opted-out]
+  C --> D[Email reminder<br/>if email exists]
+  C --> E[SMS reminder<br/>if phone exists]
+  D --> F[Sheets<br/>Mark reminder sent]
+  E --> F
+  F --> G{Final reminder<br/>within 24 hours?}
+  G -->|Yes| H[Owner alert]
+  P[Webhook<br/>Deposit paid] --> Q[Check booking<br/>and amount]
+  Q --> R{Full payment<br/>confirmed?}
+  R -->|Yes| S[Sheets<br/>Mark deposit paid]
+  S --> T[Owner and customer<br/>confirmation emails]
+  R -->|Needs review| U[Owner<br/>payment review alert]

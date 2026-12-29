@@ -1,6 +1,6 @@
 # Free n8n Workflows for Local Service Businesses
 
-Fifteen import-ready [n8n](https://n8n.io) workflow demos for local service businesses: lead capture, inbox triage, missed-call text-back, appointment reminders, review requests, invoice and quote follow-up, maintenance reminders, no-show rebooking, client onboarding, renewal reminders, customer referral requests, a cancellation waitlist, dormant lead reactivation, and technician on-my-way alerts.
+Sixteen import-ready [n8n](https://n8n.io) workflow demos for local service businesses: lead capture, inbox triage, missed-call text-back, appointment reminders, review requests, invoice and quote follow-up, maintenance reminders, no-show rebooking, client onboarding, renewal reminders, customer referral requests, a cancellation waitlist, dormant lead reactivation, technician on-my-way alerts, and booking deposit reminders.
 
 > **These are demo builds, not client results.** They are portfolio demos. They do not include performance metrics, testimonials, or client names. You need your own n8n instance and API credentials.
 
@@ -14,7 +14,7 @@ If you would rather not wire the credentials yourself, we install and test the w
 
 Request setup: [https://agency-n8n-workflows.pages.dev/?ref=github-n8n#setup](https://agency-n8n-workflows.pages.dev/?ref=github-n8n#setup)
 
-## The 15 workflows
+## The 16 workflows
 
 | # | Workflow | Folder | JSON | Live demo page | Nodes | What it does |
 |---|----------|--------|------|----------------|-------|--------------|
@@ -33,6 +33,7 @@ Request setup: [https://agency-n8n-workflows.pages.dev/?ref=github-n8n#setup](ht
 | 13 | Last-minute cancellation waitlist and slot filler | [workflows/13-cancellation-waitlist/](workflows/13-cancellation-waitlist/) | [JSON](workflows/13-cancellation-waitlist/n8n-cancellation-waitlist-workflow.json) | [cancellation-waitlist](https://agency-n8n-workflows.pages.dev/workflows/cancellation-waitlist/) | 29 | Appointment-cancelled webhook offers the open slot to the first 3 eligible waitlist entries by join date by email or SMS with a claim link; the first valid claim wins, the owner is alerted, other offers return to waiting, and STOP replies are removed. |
 | 14 | Dormant lead reactivation | [workflows/14-dormant-lead-reactivation/](workflows/14-dormant-lead-reactivation/) | [JSON](workflows/14-dormant-lead-reactivation/n8n-dormant-lead-reactivation-workflow.json) | [dormant-lead-reactivation](https://agency-n8n-workflows.pages.dev/workflows/dormant-lead-reactivation/) | 20 | Daily 10:30 AM check of leads that never booked; sends the next unsent check-in with a booking link at 30, 60, and 90 days since last contact, alerts the owner after the final step, marks STOP replies opted out, and marks other replies as replied. |
 | 15 | Technician on-my-way alerts | [workflows/15-on-my-way-alerts/](workflows/15-on-my-way-alerts/) | [JSON](workflows/15-on-my-way-alerts/n8n-on-my-way-alerts-workflow.json) | [on-my-way-alerts](https://agency-n8n-workflows.pages.dev/workflows/on-my-way-alerts/) | 18 | Technician-on-my-way webhook looks up the appointment and sends the customer one on-my-way message by email or SMS with the ETA, skipping cancelled, completed, opted-out, and already-alerted appointments; marks the alert sent, and marks STOP replies opted out. |
+| 16 | Booking deposit reminders and confirmations | [workflows/16-booking-deposit-reminders/](workflows/16-booking-deposit-reminders/) | [JSON](workflows/16-booking-deposit-reminders/n8n-booking-deposit-reminders-workflow.json) | [booking-deposit-reminders](https://agency-n8n-workflows.pages.dev/workflows/booking-deposit-reminders/) | 22 | Daily 11:30 AM check of upcoming bookings; sends reminders for unpaid deposits within 72 hours and a final reminder within 24 hours with an owner alert; a payment webhook records full deposits and sends confirmations, or alerts the owner to review the payment. |
 
 Each folder contains the n8n JSON, a diagram PNG, the Mermaid source (`diagram.mmd`), and a README with setup notes.
 
@@ -54,6 +55,7 @@ flowchart LR
     AR["04 Appointment reminders<br/>24h + 2h"]
     NS["09 No-show rebooking<br/>same day, day 2, 5"]
     WL["13 Cancellation waitlist<br/>fills open slots"]
+    DP["16 Booking deposits<br/>72h + 24h before"]
     OM["15 On-my-way alerts<br/>dispatch ETA"]
   end
   subgraph Keep["Get paid and keep"]
@@ -69,6 +71,8 @@ flowchart LR
   MC --> AR
   QF --> CO
   CO --> AR
+  CO -.-> DP
+  DP -.-> AR
   AR --> NS
   NS --> AR
   WL -.->|fills cancelled slots| AR
@@ -106,6 +110,7 @@ You must have consent to send SMS or marketing email. Keep opt-out language, suc
 | 04 Appointment reminders | Google Calendar, Twilio, email (SMTP or Gmail), and Google Sheets |
 | 05 Review requests | Google Sheets, Twilio, and email (SMTP or Gmail) |
 | 06–15 Invoice, quote, maintenance, no-show, onboarding, renewal, referral, cancellation waitlist, dormant lead reactivation, on-my-way alerts | Google Sheets, email (SMTP or Gmail), and Twilio if you send SMS |
+| 16 Booking deposit reminders | Google Sheets, email (SMTP or Gmail), Twilio if you send SMS, and Header Auth for the payment webhook |
 
 ## Want it deployed for you? Fixed-price packages
 
