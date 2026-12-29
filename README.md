@@ -10,9 +10,11 @@ Sixteen import-ready [n8n](https://n8n.io) workflow demos for local service busi
 
 ## Want this installed for your shop?
 
-If you would rather not wire the credentials yourself, we install and test the workflow in your n8n, Make, or GoHighLevel account.
+If you would rather not wire the credentials yourself, we install and test one workflow in your n8n instance for a one-time payment of $49. Enter the workflow number at checkout.
 
-Request setup: [https://agency-n8n-workflows.pages.dev/?ref=github-n8n#setup](https://agency-n8n-workflows.pages.dev/?ref=github-n8n#setup)
+**[Install it for $49](https://buy.stripe.com/bJe5kF0RCcJtgcsfZfcjS06)**
+
+Need something different, or an install in Make or GoHighLevel? [Ask about custom builds](https://agency-n8n-workflows.pages.dev/?ref=github-n8n#setup).
 
 ## The 16 workflows
 

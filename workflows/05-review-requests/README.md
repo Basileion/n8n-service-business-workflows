@@ -83,9 +83,11 @@ Full step-by-step instructions: https://agency-n8n-workflows.pages.dev/guides/im
 
 ## Want this installed for your shop?
 
-If you would rather not wire the credentials yourself, we install and test the workflow in your n8n, Make, or GoHighLevel account.
+If you would rather not wire the credentials yourself, we install and test one workflow in your n8n instance for a one-time payment of $49. Enter the workflow number at checkout.
 
-Request setup: [https://agency-n8n-workflows.pages.dev/?ref=github-n8n#setup](https://agency-n8n-workflows.pages.dev/?ref=github-n8n#setup)
+**[Install it for $49](https://buy.stripe.com/bJe5kF0RCcJtgcsfZfcjS06)**
+
+Need something different, or an install in Make or GoHighLevel? [Ask about custom builds](https://agency-n8n-workflows.pages.dev/?ref=github-n8n#setup).
 
 Fixed-price packages: [https://agency-n8n-workflows.pages.dev/services/](https://agency-n8n-workflows.pages.dev/services/). All free workflows: [https://agency-n8n-workflows.pages.dev/](https://agency-n8n-workflows.pages.dev/).
 
